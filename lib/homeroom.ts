@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 // TODO: ตารางที่เก็บชื่อครู (id ต้องตรงกับ classrooms.homeroom_teacher_id)
-const TEACHER_TABLE = "profiles";
+const TEACHER_TABLE = "users";
 const NAME_COL = "full_name";
-const PHONE_COL = "phone"; // ถ้าไม่มีคอลัมน์นี้ ระบบจะข้ามเบอร์โทรให้เอง
+const PHONE_COL = "phone";
 
 export type HRTeacher = { name: string; phone: string | null };
 export type HRClassroom = { id: string; name: string; grade: string; teachers: HRTeacher[] };
@@ -29,9 +29,12 @@ export async function loadClassrooms(sb: SupabaseClient, opts: { id?: string } =
 
   const tmap = new Map<string, HRTeacher>();
   if (ids.length) {
-    let res: any = await sb.from(TEACHER_TABLE).select(`id, ${NAME_COL}, ${PHONE_COL}`).in("id", ids);
-    if (res.error) res = await sb.from(TEACHER_TABLE).select(`id, ${NAME_COL}`).in("id", ids); // ไม่มีคอลัมน์เบอร์
+    let res: any = await sb.from(TEACHER_TABLE).select(`id, ${NAME_COL}, first_name, last_name, title, ${PHONE_COL}`).in("id", ids);
     if (res.error) throw res.error;
+    for (const t of res.data ?? []) {
+      const name = (t[NAME_COL] ?? "").trim() || `${t.title ?? ""}${t.first_name ?? ""} ${t.last_name ?? ""}`.trim();
+      tmap.set(t.id, { name, phone: t[PHONE_COL] ?? null });
+    }
     for (const t of res.data ?? []) tmap.set(t.id, { name: t[NAME_COL], phone: t[PHONE_COL] ?? null });
   }
 
