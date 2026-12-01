@@ -54,6 +54,10 @@ function thaiDateFull(s?: string) {
   const months = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
   return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()+543}`;
 }
+function daysOld(s?: string) {
+  if (!s) return 0;
+  return Math.floor((Date.now() - new Date(s).getTime()) / 86400000);
+}
 // ★ เวลาแบบ "เมื่อ X ชม.ที่แล้ว" ให้อ่านง่ายในรายการ
 function ago(s?: string) {
   if (!s) return "";
@@ -1131,6 +1135,7 @@ function RequestCard({ r, allUsers, onOpen }: { r: RepairRequest; allUsers: User
   const cfg = STATUS_CFG[r.status] ?? STATUS_CFG.pending;
   const ids = assignedIdsOf(r);
   const assignees = allUsers.filter(u => ids.includes(u.id));
+  const overdue = r.status === "pending" && daysOld(r.created_at) >= 3;   // ← ใส่ตรงนี้
   return (
     <button onClick={onOpen} className="w-full text-left bg-white rounded-2xl border border-slate-200 hover:border-orange-300 hover:shadow-md transition overflow-hidden flex">
       <span className="w-1.5 shrink-0" style={{ background: cfg.dot }} />
@@ -1140,6 +1145,11 @@ function RequestCard({ r, allUsers, onOpen }: { r: RepairRequest; allUsers: User
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-bold text-slate-900 text-[15px]">{r.title}</span>
               <PriorityTag priority={r.priority} />
+              {overdue && (
+  <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-red-600 text-white">
+    ค้าง {daysOld(r.created_at)} วัน
+  </span>
+)}
             </div>
             <p className="text-[13px] text-slate-500 mt-1">
               🏢 {r.building?.name ?? "—"}{r.room ? ` · ${r.room}` : ""}
@@ -1183,7 +1193,7 @@ export default function Page() {
   const [allUsers,     setAllUsers]    = useState<User[]>([]);
   const [director,     setDirector]    = useState<User|undefined>();
   const [tab,          setTab]         = useState<"dashboard"|"list"|"mine"|"team">("list");
-  const [filterStatus, setFilterStatus]= useState("");
+const [filterStatus, setFilterStatus] = useState("active");
   const [filterBldg,   setFilterBldg]  = useState("");
   const [query,        setQuery]       = useState("");
   const [onlyMyBuildings, setOnlyMyBuildings] = useState(false);
@@ -1193,8 +1203,10 @@ export default function Page() {
   const [showMemo,     setShowMemo]    = useState(false);
   const [detailReq,    setDetailReq]   = useState<RepairRequest|null>(null);
   const [routes, setRoutes] = useState<RepairRoute[]>([]);
-  const [shown, setShown] = useState(30);   // ★ แสดงทีละ 30 รายการ
-  useEffect(()=>{ setShown(30); },[query,filterStatus,filterBldg,onlyMyBuildings]);
+const [showDoneMine, setShowDoneMine] = useState(false);   // ← ใส่ตรงนี้
+const [shown, setShown] = useState(30);
+ // reset filter
+useEffect(()=>{ setShown(30); },[query,filterStatus,filterBldg,onlyMyBuildings]);  // เหมือนเดิม
 
   const isAdmin       = useMemo(()=>ADMIN_ROLES.includes(user?.role??""),[user]);
   const isProjManager = useMemo(()=>managers.some(m=>m.user_id===user?.id),[managers,user]);
@@ -1275,10 +1287,24 @@ export default function Page() {
     return list;
   },[requests,onlyMyBuildings,isBuildingManager,myBuildingIds,filterBldg,query]);
 
-  const visibleRequests = useMemo(()=> filterStatus ? baseList.filter(r=>r.status===filterStatus) : baseList, [baseList,filterStatus]);
+  const PRIO_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
+
+const visibleRequests = useMemo(() => {
+  let list = baseList;
+  if (filterStatus === "active") list = list.filter(r => r.status === "pending" || r.status === "in_progress");
+  else if (filterStatus === "unassigned") list = list.filter(r => r.status === "pending" && assignedIdsOf(r).length === 0);
+  else if (filterStatus) list = list.filter(r => r.status === filterStatus);
+
+  return [...list].sort((a, b) =>
+    (PRIO_RANK[a.priority ?? "medium"] - PRIO_RANK[b.priority ?? "medium"]) ||
+    (new Date(a.created_at).getTime() - new Date(b.created_at).getTime())); // เก่าสุดขึ้นก่อน
+}, [baseList, filterStatus]);
   const statusCount = (s: string) => baseList.filter(r=>r.status===s).length;
+  const unassignedCount = baseList.filter(r => r.status === "pending" && assignedIdsOf(r).length === 0).length;
 
   const myRequests = useMemo(()=>requests.filter(r=>r.reporter_id===user?.id),[requests,user]);
+  const myActive = useMemo(() => myRequests.filter(r => r.status === "pending" || r.status === "in_progress"), [myRequests]);
+const myDone   = useMemo(() => myRequests.filter(r => r.status === "completed" || r.status === "cancelled"), [myRequests]);
 
   const stats = useMemo(()=>{
     const base = canSeeAll ? requests : myRequests;
@@ -1345,8 +1371,8 @@ export default function Page() {
           </div>
           <div className="grid grid-cols-4 gap-2 sm:gap-3 mt-4">
             {statCards.map(s => (
-              <div key={s.label} className="bg-white/15 backdrop-blur rounded-2xl px-3 py-2.5">
-                <div className="text-2xl font-black leading-none">{s.value}</div>
+              <div key={s.label} className={`backdrop-blur rounded-2xl px-3 py-2.5 transition ${s.value === 0 ? "bg-white/10 opacity-60" : "bg-white/15"}`}>
+  <div className="text-2xl font-black leading-none">{s.value}</div>
                 <div className="text-[11px] sm:text-xs text-orange-50 mt-1">{s.icon} {s.label}</div>
               </div>
             ))}
@@ -1436,17 +1462,25 @@ export default function Page() {
                 </select>
               </div>
               <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                <button onClick={()=>setFilterStatus("")}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${!filterStatus?"bg-slate-800 text-white border-slate-800":"bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>
-                  ทั้งหมด {baseList.length}
-                </button>
-                {Object.entries(STATUS_CFG).map(([k,v])=>(
-                  <button key={k} onClick={()=>setFilterStatus(filterStatus===k?"":k)}
-                    className="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition"
-                    style={filterStatus===k ? {background:v.dot,color:"#fff",borderColor:v.dot} : {background:v.bg,color:v.color,borderColor:v.border}}>
-                    {v.label} {statusCount(k)}
-                  </button>
-                ))}
+  <button onClick={()=>setFilterStatus("active")}
+    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${filterStatus==="active"?"bg-slate-800 text-white border-slate-800":"bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>
+    🔥 ยังไม่เสร็จ {statusCount("pending") + statusCount("in_progress")}
+  </button>
+  <button onClick={()=>setFilterStatus(filterStatus==="unassigned" ? "active" : "unassigned")}
+  className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${filterStatus==="unassigned"?"bg-red-600 text-white border-red-600":"bg-red-50 text-red-700 border-red-200 hover:bg-red-100"}`}>
+  ✋ รอรับเรื่อง {unassignedCount}
+</button>
+  <button onClick={()=>setFilterStatus("")}
+    className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition ${filterStatus===""?"bg-slate-800 text-white border-slate-800":"bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>
+    ทั้งหมด {baseList.length}
+  </button>
+  {Object.entries(STATUS_CFG).map(([k,v])=>(
+    <button key={k} onClick={()=>setFilterStatus(filterStatus===k?"active":k)}
+      className="px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap border transition"
+      style={filterStatus===k ? {background:v.dot,color:"#fff",borderColor:v.dot} : {background:v.bg,color:v.color,borderColor:v.border}}>
+      {v.label} {statusCount(k)}
+    </button>
+  ))}
                 {isBuildingManager && (
                   <button onClick={()=>setOnlyMyBuildings(v=>!v)}
                     className={`ml-auto px-3 py-1.5 text-xs font-bold rounded-full border whitespace-nowrap transition ${onlyMyBuildings ? "bg-orange-500 border-orange-500 text-white" : "bg-white border-slate-200 text-slate-500 hover:border-orange-300"}`}>
@@ -1460,8 +1494,8 @@ export default function Page() {
               <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-slate-300 text-slate-400">
                 <p className="text-4xl mb-2">🔧</p>
                 <p className="text-sm">ไม่พบรายการแจ้งซ่อมที่ตรงกับตัวกรอง</p>
-                {(query||filterStatus||filterBldg||onlyMyBuildings) && (
-                  <button onClick={()=>{setQuery("");setFilterStatus("");setFilterBldg("");setOnlyMyBuildings(false);}} className="mt-3 text-xs text-orange-600 font-bold underline">ล้างตัวกรอง</button>
+                {(query || filterStatus !== "active" || filterBldg || onlyMyBuildings) && (
+                  <button onClick={()=>{setQuery("");setFilterStatus("active");setFilterBldg("");setOnlyMyBuildings(false);}} className="mt-3 text-xs text-orange-600 font-bold underline">ล้างตัวกรอง</button>
                 )}
               </div>
             ) : (
@@ -1484,18 +1518,40 @@ export default function Page() {
               <h2 className="font-bold text-slate-800">รายการแจ้งซ่อมของฉัน ({myRequests.length})</h2>
               <button onClick={()=>setShowForm(true)} className={btnPrimary}>+ แจ้งซ่อม</button>
             </div>
-            {myRequests.length===0 ? (
-              <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-slate-300 text-slate-400">
-                <p className="text-4xl mb-2">✅</p>
-                <p className="text-sm">คุณยังไม่เคยแจ้งซ่อม — กด “+ แจ้งซ่อม” เพื่อเริ่มต้น</p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
-                {myRequests.map(r=><RequestCard key={r.id} r={r} allUsers={allUsers} onOpen={()=>setDetailReq(r)} />)}
-              </div>
-            )}
+            {myRequests.length === 0 ? (
+  <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-slate-300 text-slate-400">
+    <p className="text-4xl mb-2">✅</p>
+    <p className="text-sm">คุณยังไม่เคยแจ้งซ่อม — กด “+ แจ้งซ่อม” เพื่อเริ่มต้น</p>
+  </div>
+) : (
+  <>
+    {myActive.length === 0 ? (
+      <div className="text-center py-10 bg-white rounded-2xl border border-dashed border-slate-300 text-slate-400 text-sm">
+        ไม่มีรายการที่กำลังดำเนินการ 🎉
+      </div>
+    ) : (
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+        {myActive.map(r => <RequestCard key={r.id} r={r} allUsers={allUsers} onOpen={()=>setDetailReq(r)} />)}
+      </div>
+    )}
+
+     {myDone.length > 0 && (
+      <>
+        <button onClick={()=>setShowDoneMine(v=>!v)}
+          className="w-full py-3 rounded-xl bg-white border border-slate-200 text-sm font-bold text-slate-600 hover:bg-slate-50">
+          {showDoneMine ? "ซ่อน" : "แสดง"}รายการที่เสร็จสิ้น/ยกเลิก ({myDone.length})
+        </button>
+        {showDoneMine && (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 opacity-80">
+            {myDone.map(r => <RequestCard key={r.id} r={r} allUsers={allUsers} onOpen={()=>setDetailReq(r)} />)}
           </div>
         )}
+      </>
+    )}
+  </>
+)}
+      </div>         
+    )}               
 
         {tab==="team" && <ResponsibilityPanel buildings={buildings} managers={managers} routes={routes} allUsers={allUsers} />}
       </main>
