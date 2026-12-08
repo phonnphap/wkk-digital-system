@@ -9,6 +9,7 @@ import { format } from "date-fns";
 import { th } from "date-fns/locale";
 import { notifyTeams } from "@/lib/notify-teams";
 import { isYearlyRoom } from "@/lib/smartclass/yearly";
+import { createPortal } from "react-dom";
 
 
 const supabase = createClient();
@@ -2310,32 +2311,68 @@ function TeacherConflictPanel({ groups, classrooms, allClassrooms, subjects, tea
 // ใช้ของที่มีอยู่แล้วในไฟล์: buildRoomSlots, DAYS, DAY_COLORS, SUBJECT_COLORS, displayName, formatTime, gradeGroupSortKey
 // ══════════════════════════════════════════════════════════════════════════════
 
+// ══════════════════════════════════════════════════════════════════════════════
+// ── สอนชดเชย (Makeup Schedule) v2 ─────────────────────────────────────────────
+// วางแทนที่บล็อกเดิมทั้งหมด ตั้งแต่ "type MakeupSession = {" จนจบฟังก์ชัน MakeupSchedulePanel
+// (เหนือบรรทัด "// ── Main Page ──")  ห้าม export
+// ต้องเพิ่ม import ด้านบนไฟล์:  import { createPortal } from "react-dom";
+// ต้องสร้างตาราง makeup_sessions ใน Supabase (ดู SQL ท้ายไฟล์)
+// ══════════════════════════════════════════════════════════════════════════════
+
 type MakeupSession = {
   id: string;
-  date: string;                 // "YYYY-MM-DD" (ค.ศ.)
-  sourceDay: number;            // 1=จันทร์ … 5=ศุกร์ → วันนี้ใช้ "ตารางของวันไหน"
-  periods: "all" | string[];    // "all" = สอนทั้งวัน · หรือระบุ slot_label เช่น ["คาบ 1"]
-  startTime?: string;           // ใช้เมื่อเป็นคาบเช้าพิเศษ (แสดงแทนเวลาปกติ)
+  date: string;               // วันที่ "สอนชดเชย" (YYYY-MM-DD, ค.ศ.)
+  replacesDate?: string;      // วันที่ที่หยุดไป และถูกชดเชย (YYYY-MM-DD)
+  sourceDay: number;          // 1=จันทร์ … 5=ศุกร์ → ใช้ "ตารางของวันไหน"
+  periods: "all" | string[];  // "all" = ทั้งวัน · หรือระบุ slot_label เช่น ["คาบ 1"]
+  startTime?: string;         // เวลาพิเศษ (ถ้ามี) แสดงแทนเวลาปกติ
   endTime?: string;
   note: string;
 };
 
-// ★ แก้ตรงนี้ที่เดียวเมื่อกำหนดการเปลี่ยน
-const MAKEUP_SESSIONS: MakeupSession[] = [
-  { id: "m1", date: "2026-12-10", sourceDay: 1, periods: "all", note: "ชดเชยวันจันทร์ที่ 28 ธ.ค. 69 · ใช้ตารางวันจันทร์" },
-  { id: "m2", date: "2026-12-12", sourceDay: 2, periods: "all", note: "ชดเชยวันอังคารที่ 29 ธ.ค. 69 · ใช้ตารางวันอังคาร" },
+// ค่าเริ่มต้น (ใช้เมื่อยังไม่มีข้อมูลในตาราง makeup_sessions)
+const DEFAULT_MAKEUP_SESSIONS: MakeupSession[] = [
+  { id: "m1", date: "2026-12-10", replacesDate: "2026-12-28", sourceDay: 1, periods: "all", note: "ใช้ตารางวันจันทร์" },
+  { id: "m2", date: "2026-12-12", replacesDate: "2026-12-29", sourceDay: 2, periods: "all", note: "ใช้ตารางวันอังคาร" },
   ...["2026-12-18", "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25"].map((date, i): MakeupSession => ({
-    id: `m${3 + i}`, date, sourceDay: 3, periods: [`คาบ ${i + 1}`],
-    startTime: "07:30", endTime: "08:30",
-    note: `ชดเชยวันพุธที่ 30 ธ.ค. 69 · คาบ ${i + 1} ของวันพุธ`,
+    id: `m${3 + i}`, date, replacesDate: "2026-12-30", sourceDay: 3, periods: [`คาบ ${i + 1}`],
+    startTime: "07:30", endTime: "08:30", note: `คาบ ${i + 1} ของวันพุธ`,
   })),
 ];
 
+const MAKEUP_HOLIDAY_NOTE = "โรงเรียนหยุด 28 ธ.ค. 2569 – 3 ม.ค. 2570 · สอนชดเชยตามกำหนดด้านล่าง";
 const TH_WEEKDAYS = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
 const TH_MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 function thaiDate(iso: string) {
   const d = new Date(iso + "T00:00:00");
   return `วัน${TH_WEEKDAYS[d.getDay()]}ที่ ${d.getDate()} ${TH_MONTHS[d.getMonth()]} ${d.getFullYear() + 543}`;
+}
+function thaiDateShort(iso: string) {
+  const d = new Date(iso + "T00:00:00");
+  return `${d.getDate()} ${TH_MONTHS[d.getMonth()]} ${String(d.getFullYear() + 543).slice(2)}`;
+}
+
+// รายชื่อคาบทั้งหมดที่เลือกได้ (รวมทุกระดับชั้น)
+const ALL_PERIOD_LABELS = [...new Set(SCHEDULE_TEMPLATES.flatMap(t => t.slots.filter(s => !s.is_break).map(s => s.slot_label)))]
+  .sort((a, b) => parseInt(a.replace(/\D/g, "") || "0") - parseInt(b.replace(/\D/g, "") || "0"));
+
+function rowToSession(r: any): MakeupSession {
+  return {
+    id: r.id, date: r.date, replacesDate: r.replaces_date ?? undefined, sourceDay: r.source_day,
+    periods: r.periods_all ? "all" : (r.periods ?? []),
+    startTime: r.start_time || undefined, endTime: r.end_time || undefined, note: r.note ?? "",
+  };
+}
+function sessionToRow(s: Omit<MakeupSession, "id">) {
+  return {
+    date: s.date, replaces_date: s.replacesDate || null, source_day: s.sourceDay,
+    periods_all: s.periods === "all", periods: s.periods === "all" ? null : s.periods,
+    start_time: s.startTime || null, end_time: s.endTime || null, note: s.note || null,
+  };
+}
+
+function makeupTimeLabel(s: MakeupSession, slot: TimeSlot) {
+  return s.startTime ? `${s.startTime}–${s.endTime}` : `${formatTime(slot.start_time)}–${formatTime(slot.end_time)}`;
 }
 
 // คืนรายการ "คาบ + entry" ของห้องนี้ ที่ต้องสอนในวันชดเชยนั้น
@@ -2352,13 +2389,376 @@ function getRoomSessionCells(room: Classroom, session: Pick<MakeupSession, "sour
   });
 }
 
-function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teachers }: {
+// ── ตั้งค่าวันสอนชดเชย (แอดมิน) ────────────────────────────────────────────────
+function MakeupSettingsModal({ sessions, usingDefaults, onClose, onReload }: {
+  sessions: MakeupSession[]; usingDefaults: boolean; onClose: () => void; onReload: () => Promise<void>;
+}) {
+  const [date, setDate] = useState("");
+  const [replacesDate, setReplacesDate] = useState("");
+  const [sourceDay, setSourceDay] = useState(1);
+  const [allPeriods, setAllPeriods] = useState(true);
+  const [periods, setPeriods] = useState<string[]>([]);
+  const [startTime, setStartTime] = useState("");
+  const [endTime, setEndTime] = useState("");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const inp = "bg-slate-50 border-2 border-slate-200 rounded-xl px-3 py-2 text-slate-800 text-sm font-bold focus:border-teal-400 focus:outline-none w-full";
+  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+
+  function onReplacesChange(v: string) {
+    setReplacesDate(v);
+    if (v) { const wd = new Date(v + "T00:00:00").getDay(); if (wd >= 1 && wd <= 5) setSourceDay(wd); }
+  }
+  const togglePeriod = (p: string) => setPeriods(prev => prev.includes(p) ? prev.filter(x => x !== p) : [...prev, p]);
+
+  async function add() {
+    if (!date) { alert("กรุณาเลือกวันที่สอนชดเชย"); return; }
+    if (!allPeriods && periods.length === 0) { alert("กรุณาเลือกคาบอย่างน้อย 1 คาบ หรือเลือก 'ทั้งวัน'"); return; }
+    if (startTime && !endTime || !startTime && endTime) { alert("กรุณากรอกเวลาเริ่มและเวลาสิ้นสุดให้ครบ"); return; }
+    setSaving(true);
+    const row = sessionToRow({
+      date, replacesDate: replacesDate || undefined, sourceDay,
+      periods: allPeriods ? "all" : [...periods].sort(), startTime, endTime, note: note.trim(),
+    });
+    const { error } = await (supabase.from("makeup_sessions") as any).insert([row]);
+    setSaving(false);
+    if (error) { alert("❌ บันทึกไม่สำเร็จ: " + error.message + "\n(ตรวจว่าสร้างตาราง makeup_sessions แล้ว)"); return; }
+    setDate(""); setReplacesDate(""); setPeriods([]); setNote(""); setStartTime(""); setEndTime("");
+    await onReload();
+  }
+  async function remove(id: string) {
+    if (!confirm("ลบวันสอนชดเชยนี้?")) return;
+    const { error } = await (supabase.from("makeup_sessions") as any).delete().eq("id", id);
+    if (error) { alert("❌ ลบไม่สำเร็จ: " + error.message); return; }
+    await onReload();
+  }
+  async function importDefaults() {
+    if (!confirm("นำค่าเริ่มต้น 8 วันเข้าระบบ เพื่อแก้ไข/ลบได้?")) return;
+    setSaving(true);
+    const { error } = await (supabase.from("makeup_sessions") as any).insert(DEFAULT_MAKEUP_SESSIONS.map(({ id, ...s }) => sessionToRow(s)));
+    setSaving(false);
+    if (error) { alert("❌ นำเข้าไม่สำเร็จ: " + error.message); return; }
+    await onReload();
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="bg-teal-600 px-6 py-4 flex items-center justify-between">
+          <div>
+            <h3 className="text-lg font-black text-white">⚙️ ตั้งค่าวันสอนชดเชย</h3>
+            <p className="text-sm text-white/70">เลือกวันที่สอนชดเชย · ชดเชยวันไหน · ใช้ตารางวันไหน · คาบไหน</p>
+          </div>
+          <button onClick={onClose} className="w-8 h-8 rounded-lg bg-white/20 hover:bg-white/30 text-white font-black">✕</button>
+        </div>
+
+        <div className="p-5 space-y-4 overflow-y-auto flex-1">
+          <div className="bg-teal-50 border-2 border-teal-200 rounded-xl p-4 space-y-3">
+            <p className="text-xs font-black text-teal-700 uppercase">+ เพิ่มวันสอนชดเชย</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-black text-slate-500 mb-1">📆 วันที่สอนชดเชย *</label>
+                <input type="date" value={date} onChange={e => setDate(e.target.value)} className={inp} />
+              </div>
+              <div>
+                <label className="block text-[11px] font-black text-slate-500 mb-1">🔁 ชดเชยของวันที่ (วันที่หยุดไป)</label>
+                <input type="date" value={replacesDate} onChange={e => onReplacesChange(e.target.value)} className={inp} />
+              </div>
+              <div>
+                <label className="block text-[11px] font-black text-slate-500 mb-1">📋 ใช้ตารางสอนของวัน *</label>
+                <select value={sourceDay} onChange={e => setSourceDay(Number(e.target.value))} className={inp}>
+                  {DAYS.map((d, i) => <option key={d} value={i + 1}>วัน{d}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-black text-slate-500 mb-1">หมายเหตุ (ถ้ามี)</label>
+                <input value={note} onChange={e => setNote(e.target.value)} placeholder="เช่น ชดเชยวันหยุดยาว" className={inp} />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-black text-slate-500 mb-1">🔢 คาบที่นำมาชดเชย *</label>
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => setAllPeriods(true)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black border-2 ${allPeriods ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>ทั้งวัน</button>
+                <button onClick={() => setAllPeriods(false)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black border-2 ${!allPeriods ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>เลือกบางคาบ</button>
+              </div>
+              {!allPeriods && (
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {ALL_PERIOD_LABELS.map(p => (
+                    <button key={p} onClick={() => togglePeriod(p)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-black border-2 ${periods.includes(p) ? "bg-emerald-500 border-emerald-500 text-white" : "bg-white border-slate-200 text-slate-600"}`}>{p}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-black text-slate-500 mb-1">เวลาเริ่ม (ไม่บังคับ — ใช้เมื่อเวลาไม่ตรงปกติ)</label>
+                <input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} className={inp} />
+              </div>
+              <div>
+                <label className="block text-[11px] font-black text-slate-500 mb-1">เวลาสิ้นสุด</label>
+                <input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} className={inp} />
+              </div>
+            </div>
+            <button onClick={add} disabled={saving} className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-sm disabled:opacity-50">
+              {saving ? "⏳ กำลังบันทึก..." : "+ เพิ่มวันสอนชดเชย"}
+            </button>
+          </div>
+
+          {usingDefaults && (
+            <div className="bg-amber-50 border-2 border-amber-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+              <p className="text-xs font-bold text-amber-700">ตอนนี้ใช้ค่าเริ่มต้นในโค้ด (ยังไม่ได้บันทึกในระบบ) — แก้ไข/ลบไม่ได้จนกว่าจะนำเข้า</p>
+              <button onClick={importDefaults} disabled={saving} className="px-3 py-2 rounded-lg bg-amber-500 text-white text-xs font-black shrink-0">นำเข้าค่าเริ่มต้น</button>
+            </div>
+          )}
+
+          <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+            {sorted.map(s => (
+              <div key={s.id} className="px-4 py-3 flex items-center justify-between gap-3 bg-white">
+                <div className="min-w-0">
+                  <p className="font-black text-slate-800 text-sm">📆 {thaiDate(s.date)}</p>
+                  <p className="text-xs text-slate-500 font-bold">
+                    {s.replacesDate ? `ชดเชย${thaiDate(s.replacesDate)} · ` : ""}ใช้ตารางวัน{DAYS[s.sourceDay - 1]} ·{" "}
+                    {s.periods === "all" ? "ทั้งวัน" : s.periods.join(", ")}
+                    {s.startTime ? ` · ${s.startTime}–${s.endTime} น.` : ""}
+                  </p>
+                  {s.note && <p className="text-[11px] text-slate-400">{s.note}</p>}
+                </div>
+                {!usingDefaults && (
+                  <button onClick={() => remove(s.id)} className="px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-red-600 text-xs font-black shrink-0">🗑️ ลบ</button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="px-5 pb-5 pt-2 border-t border-slate-100">
+          <button onClick={onClose} className="w-full py-2.5 rounded-xl border-2 border-slate-200 text-slate-600 font-black text-sm">ปิด</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── เลือกขอบเขตการพิมพ์ ────────────────────────────────────────────────────────
+function MakeupPrintModal({ rooms, sessions, onClose, onPrint }: {
+  rooms: Classroom[]; sessions: MakeupSession[]; onClose: () => void;
+  onPrint: (rooms: Classroom[], sessions: MakeupSession[]) => void;
+}) {
+  const [scope, setScope] = useState<"room" | "grade" | "school">("room");
+  const [roomId, setRoomId] = useState(rooms[0]?.id ?? "");
+  const grades = [...new Set(rooms.map(r => r.grade_group).filter(Boolean))] as string[];
+  const [grade, setGrade] = useState(grades[0] ?? "");
+  const sortedSessions = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+  const [selIds, setSelIds] = useState<string[]>(sortedSessions.map(s => s.id));
+
+  const chosenRooms = scope === "room" ? rooms.filter(r => r.id === roomId)
+    : scope === "grade" ? rooms.filter(r => r.grade_group === grade) : rooms;
+  const chosenSessions = sortedSessions.filter(s => selIds.includes(s.id));
+  const toggle = (id: string) => setSelIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+
+  const inp = "w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-3 py-2.5 text-slate-800 text-sm font-bold focus:border-teal-400 focus:outline-none";
+  const tab = (k: typeof scope, label: string) => (
+    <button key={k} onClick={() => setScope(k)}
+      className={`flex-1 py-2.5 rounded-xl text-xs font-black border-2 ${scope === k ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>{label}</button>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="bg-slate-800 px-6 py-4">
+          <h3 className="text-lg font-black text-white">🖨️ พิมพ์ตารางสอนชดเชย</h3>
+          <p className="text-sm text-white/70">กระดาษ A4 แนวตั้ง · 1 ห้อง = 1 หน้า · ไม่มีแถบเมนู</p>
+        </div>
+        <div className="p-5 space-y-4 overflow-y-auto">
+          <div>
+            <label className="block text-xs font-black text-slate-500 uppercase mb-1.5">ขอบเขตการพิมพ์</label>
+            <div className="flex gap-2">{tab("room", "🚪 ทีละห้อง")}{tab("grade", "🏷️ ทีละสายชั้น")}{tab("school", "🏫 ทั้งโรงเรียน")}</div>
+          </div>
+          {scope === "room" && (
+            <select value={roomId} onChange={e => setRoomId(e.target.value)} className={inp}>
+              {rooms.map(r => <option key={r.id} value={r.id}>{r.grade_group} {r.room_name}</option>)}
+            </select>
+          )}
+          {scope === "grade" && (
+            <select value={grade} onChange={e => setGrade(e.target.value)} className={inp}>
+              {grades.map(g => <option key={g} value={g}>{g}</option>)}
+            </select>
+          )}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-black text-slate-500 uppercase">วันที่จะพิมพ์ ({chosenSessions.length}/{sortedSessions.length})</label>
+              <button onClick={() => setSelIds(selIds.length === sortedSessions.length ? [] : sortedSessions.map(s => s.id))}
+                className="text-xs font-black text-teal-600">เลือกทั้งหมด/ยกเลิก</button>
+            </div>
+            <div className="border-2 border-slate-200 rounded-xl divide-y divide-slate-100 max-h-56 overflow-y-auto">
+              {sortedSessions.map(s => (
+                <label key={s.id} className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-slate-50">
+                  <input type="checkbox" checked={selIds.includes(s.id)} onChange={() => toggle(s.id)} />
+                  <span className="text-xs font-bold text-slate-700">
+                    {thaiDateShort(s.date)} · {s.periods === "all" ? "ทั้งวัน" : s.periods.join(", ")}
+                    <span className="text-slate-400"> (แทน{s.replacesDate ? thaiDateShort(s.replacesDate) : `วัน${DAYS[s.sourceDay - 1]}`})</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <p className="text-xs text-slate-400 font-bold">จะพิมพ์ {chosenRooms.length} ห้อง (ห้องที่ไม่มีคาบชดเชยจะถูกข้ามอัตโนมัติ)</p>
+        </div>
+        <div className="px-5 pb-5 pt-3 border-t border-slate-100 flex gap-2">
+          <button onClick={onClose} className="flex-1 py-2.5 rounded-xl border-2 border-slate-200 text-slate-600 font-black text-sm">ยกเลิก</button>
+          <button disabled={chosenRooms.length === 0 || chosenSessions.length === 0}
+            onClick={() => onPrint(chosenRooms, chosenSessions)}
+            className="flex-[2] py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-sm disabled:opacity-50">🖨️ พิมพ์</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── หน้าพิมพ์ A4 แนวตั้ง (render ผ่าน portal ลง body แล้วซ่อนทุกอย่างอื่นตอนพิมพ์) ──
+function MakeupPrintSheets({ rooms, sessions, entries, timeSlots, subjects, teachers, onDone }: {
+  rooms: Classroom[]; sessions: MakeupSession[]; entries: TimetableEntry[]; timeSlots: TimeSlot[];
+  subjects: Subject[]; teachers: Teacher[]; onDone: () => void;
+}) {
+  useEffect(() => {
+    const t = setTimeout(() => window.print(), 400);
+    const after = () => onDone();
+    window.addEventListener("afterprint", after);
+    return () => { clearTimeout(t); window.removeEventListener("afterprint", after); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+  const pages = rooms.map(room => {
+    const rows = sorted
+      .map(s => ({ s, cells: getRoomSessionCells(room, s, entries, timeSlots).filter(c => c.entry) }))
+      .filter(r => r.cells.length > 0);
+    return { room, rows, n: rows.reduce((a, r) => a + r.cells.length, 0) };
+  }).filter(p => p.n > 0)
+    .sort((a, b) => {
+      const ga = gradeGroupSortKey(a.room.grade_group), gb = gradeGroupSortKey(b.room.grade_group);
+      if (ga !== gb) return ga - gb;
+      return (a.room.grade_group ?? "").localeCompare(b.room.grade_group ?? "", "th", { numeric: true })
+        || (a.room.room_name ?? "").localeCompare(b.room.room_name ?? "", "th", { numeric: true });
+    });
+
+  const subjectOf = (e: TimetableEntry) => subjects.find(s => s.id === e.subject_id) ?? (e as any).subject;
+  const teacherOf = (id?: string | null) => id ? (teachers.find(t => t.id === id) ?? null) : null;
+  const bd = "1px solid #475569";
+  const th: React.CSSProperties = { border: bd, padding: "4px 6px", background: "#e2e8f0", fontWeight: 800, textAlign: "center" };
+  const td: React.CSSProperties = { border: bd, padding: "4px 6px", verticalAlign: "middle" };
+
+  return createPortal(
+    <div className="makeup-print-root">
+      <style>{`
+        .makeup-print-root { display: none; }
+        @media print {
+          @page { size: A4 portrait; margin: 10mm; }
+          body > *:not(.makeup-print-root) { display: none !important; }
+          .makeup-print-root { display: block !important; background: #fff; color: #0f172a; }
+          .makeup-print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
+      `}</style>
+      {pages.length === 0 && <p style={{ padding: 20 }}>ไม่มีคาบชดเชยที่จะพิมพ์</p>}
+      {pages.map(({ room, rows, n }, idx) => {
+        const fs = n <= 10 ? 14 : n <= 16 ? 12.5 : n <= 22 ? 11 : n <= 30 ? 9.5 : 8;
+        return (
+          <div key={room.id} style={{
+            width: "100%", height: "273mm", overflow: "hidden", boxSizing: "border-box",
+            fontSize: fs, lineHeight: 1.35,
+            breakAfter: idx < pages.length - 1 ? "page" : "auto",
+            pageBreakAfter: idx < pages.length - 1 ? "always" : "auto",
+          }}>
+            <div style={{ textAlign: "center", marginBottom: 10 }}>
+              <div style={{ fontSize: fs + 4, fontWeight: 900 }}>ตารางสอนชดเชย</div>
+              <div style={{ fontSize: fs + 1, fontWeight: 700 }}>โรงเรียนวัดเขียนเขต</div>
+              <div style={{ fontSize: fs + 6, fontWeight: 900, marginTop: 6, border: "2px solid #0f172a", borderRadius: 8, display: "inline-block", padding: "2px 20px" }}>
+                ห้อง {room.grade_group} {room.room_name}
+              </div>
+              <div style={{ fontSize: fs - 1, color: "#475569", marginTop: 6 }}>{MAKEUP_HOLIDAY_NOTE}</div>
+            </div>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr>
+                  <th style={th}>วันที่สอนชดเชย</th>
+                  <th style={th}>สอนแทนวัน</th>
+                  <th style={th}>คาบ</th>
+                  <th style={th}>เวลา</th>
+                  <th style={th}>รายวิชา</th>
+                  <th style={th}>ครูผู้สอน</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(({ s, cells }) => cells.map(({ slot, entry }, ci) => {
+                  const e = entry!;
+                  const t1 = teacherOf(e.teacher_id) ?? (e as any).teacher;
+                  const t2 = teacherOf(e.teacher_id_2) ?? (e as any).teacher2;
+                  return (
+                    <tr key={`${s.id}-${slot.id}`}>
+                      {ci === 0 && (
+                        <td style={{ ...td, textAlign: "center", fontWeight: 800, background: "#f1f5f9" }} rowSpan={cells.length}>
+                          {thaiDate(s.date)}
+                        </td>
+                      )}
+                      {ci === 0 && (
+                        <td style={{ ...td, textAlign: "center", background: "#f8fafc" }} rowSpan={cells.length}>
+                          {s.replacesDate && <div style={{ fontWeight: 700 }}>{thaiDate(s.replacesDate)}</div>}
+                          <div style={{ fontSize: fs - 1.5, color: "#475569" }}>(ใช้ตารางวัน{DAYS[s.sourceDay - 1]})</div>
+                        </td>
+                      )}
+                      <td style={{ ...td, textAlign: "center", fontWeight: 800 }}>
+                        {slot.slot_label}
+                        <div style={{ fontSize: fs - 2.5, fontWeight: 600, color: "#64748b" }}>ของวัน{DAYS[s.sourceDay - 1]}</div>
+                      </td>
+                      <td style={{ ...td, textAlign: "center", whiteSpace: "nowrap" }}>{makeupTimeLabel(s, slot)}</td>
+                      <td style={{ ...td, fontWeight: 700 }}>
+                        {(subjectOf(e) as any)?.name_th ?? "—"}
+                        {(subjectOf(e) as any)?.subject_code && <span style={{ fontWeight: 400, color: "#64748b" }}> ({(subjectOf(e) as any).subject_code})</span>}
+                      </td>
+                      <td style={td}>{displayName(t1)}{t2 ? ` / ${displayName(t2)}` : ""}</td>
+                    </tr>
+                  );
+                }))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+    </div>,
+    document.body
+  );
+}
+
+function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teachers, isAdmin }: {
   classrooms: Classroom[]; entries: TimetableEntry[]; timeSlots: TimeSlot[]; subjects: Subject[]; teachers: Teacher[];
+  isAdmin: boolean;
 }) {
   const [mode, setMode] = useState<"school" | "room" | "teacher">("school");
-  const [sessionId, setSessionId] = useState(MAKEUP_SESSIONS[0].id);
+  const [sessions, setSessions] = useState<MakeupSession[]>(DEFAULT_MAKEUP_SESSIONS);
+  const [usingDefaults, setUsingDefaults] = useState(true);
+  const [sessionId, setSessionId] = useState(DEFAULT_MAKEUP_SESSIONS[0].id);
   const [roomId, setRoomId] = useState("");
   const [teacherId, setTeacherId] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+  const [showPrint, setShowPrint] = useState(false);
+  const [printJob, setPrintJob] = useState<{ rooms: Classroom[]; sessions: MakeupSession[] } | null>(null);
+
+  const loadSessions = useCallback(async () => {
+    const { data, error } = await (supabase.from("makeup_sessions") as any).select("*").order("date");
+    if (error) { console.warn("[makeup_sessions] โหลดไม่ได้ ใช้ค่าเริ่มต้น:", error.message); return; }
+    if (data && data.length > 0) {
+      const list = (data as any[]).map(rowToSession);
+      setSessions(list); setUsingDefaults(false);
+      setSessionId(prev => list.some(s => s.id === prev) ? prev : list[0].id);
+    } else {
+      setSessions(DEFAULT_MAKEUP_SESSIONS); setUsingDefaults(true);
+    }
+  }, []);
+  useEffect(() => { loadSessions(); }, [loadSessions]);
 
   const roomIdSet = new Set(classrooms.map(r => r.id));
   const scopedEntries = entries.filter(e => roomIdSet.has(e.classroom_id));
@@ -2369,22 +2769,27 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
     return (a.grade_group ?? "").localeCompare(b.grade_group ?? "", "th", { numeric: true })
       || (a.room_name ?? "").localeCompare(b.room_name ?? "", "th", { numeric: true });
   });
+  const sortedSessions = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
 
-  const session = MAKEUP_SESSIONS.find(s => s.id === sessionId) ?? MAKEUP_SESSIONS[0];
+  const session = sortedSessions.find(s => s.id === sessionId) ?? sortedSessions[0];
   const room = classrooms.find(c => c.id === roomId) ?? sortedRooms[0];
   const subjectOf = (e: TimetableEntry) => subjects.find(s => s.id === e.subject_id) ?? (e as any).subject;
   const teacherOf = (id?: string | null) => id ? (teachers.find(t => t.id === id) ?? null) : null;
-  const timeLabel = (s: MakeupSession, slot: TimeSlot) =>
-    s.startTime ? `${s.startTime}–${s.endTime}` : `${formatTime(slot.start_time)}–${formatTime(slot.end_time)}`;
 
-  // ⚠️ คาบของวันที่ถูกชดเชยแบบ "คาบเช้า" ที่ยังไม่มีวันรองรับ (เช่น ม.ต้น/ม.ปลาย มี 7 คาบ แต่มีวันชดเชยแค่ 6 วัน)
-  const morning = MAKEUP_SESSIONS.filter(s => s.periods !== "all");
+  // ⚠️ คาบของวันที่ถูกชดเชยแบบ "บางคาบ" ที่ยังไม่มีวันรองรับครบ
   const uncovered = (() => {
-    if (morning.length === 0) return [] as string[];
-    const covered = new Set(morning.flatMap(s => s.periods as string[]));
+    const byDay = new Map<number, Set<string>>();
+    sessions.filter(s => s.periods !== "all").forEach(s => {
+      const set = byDay.get(s.sourceDay) ?? new Set<string>();
+      (s.periods as string[]).forEach(p => set.add(p));
+      byDay.set(s.sourceDay, set);
+    });
     const out = new Set<string>();
-    classrooms.forEach(r => getRoomSessionCells(r, { sourceDay: morning[0].sourceDay, periods: "all" }, scopedEntries, timeSlots)
-      .forEach(({ slot, entry }) => { if (entry && !covered.has(slot.slot_label ?? "")) out.add(slot.slot_label ?? ""); }));
+    byDay.forEach((covered, day) => {
+      if (sessions.some(s => s.periods === "all" && s.sourceDay === day)) return;
+      classrooms.forEach(r => getRoomSessionCells(r, { sourceDay: day, periods: "all" }, scopedEntries, timeSlots)
+        .forEach(({ slot, entry }) => { if (entry && !covered.has(slot.slot_label ?? "")) out.add(`${slot.slot_label} ของวัน${DAYS[day - 1]}`); }));
+    });
     return [...out].sort();
   })();
 
@@ -2398,7 +2803,7 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
     const t2 = teacherOf(entry.teacher_id_2) ?? (entry as any).teacher2;
     return (
       <div className={`rounded-lg border-2 px-2 py-1.5 min-h-[64px] ${c.bg} ${c.border} ${c.text}`}>
-        <p className="text-[9px] font-bold opacity-60">{slot.slot_label} · {timeLabel(s, slot)}</p>
+        <p className="text-[9px] font-bold opacity-70">ชด{slot.slot_label} ของวัน{DAYS[s.sourceDay - 1]} · {makeupTimeLabel(s, slot)}</p>
         <p className="font-black text-[11px] leading-tight line-clamp-2">{(subjectOf(entry) as any)?.name_th ?? "—"}</p>
         <p className="text-[10px] font-bold opacity-80 leading-tight">{displayName(t1)}{t2 ? ` + ${displayName(t2)}` : ""}</p>
       </div>
@@ -2409,43 +2814,68 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
     const dc = DAY_COLORS[s.sourceDay - 1];
     return (
       <div className={`${dc.header} rounded-t-2xl px-4 py-2.5`}>
-        <p className="font-black text-white text-sm">📆 {thaiDate(s.date)}</p>
-        <p className="text-white/80 text-xs">ใช้ตารางวัน{DAYS[s.sourceDay - 1]} · {s.periods === "all" ? "สอนทั้งวัน" : `${s.periods.join(", ")} (${s.startTime}–${s.endTime} น.)`}</p>
+        <p className="font-black text-white text-sm">📆 สอนชดเชย {thaiDate(s.date)}</p>
+        <p className="text-white/90 text-xs">
+          {s.replacesDate ? `แทน${thaiDate(s.replacesDate)} · ` : ""}ใช้ตารางวัน{DAYS[s.sourceDay - 1]} ·{" "}
+          {s.periods === "all" ? "สอนทั้งวัน" : `${s.periods.join(", ")}${s.startTime ? ` (${s.startTime}–${s.endTime} น.)` : ""}`}
+        </p>
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
+      {showSettings && (
+        <MakeupSettingsModal sessions={sessions} usingDefaults={usingDefaults} onClose={() => setShowSettings(false)} onReload={loadSessions} />
+      )}
+      {showPrint && (
+        <MakeupPrintModal rooms={sortedRooms} sessions={sessions} onClose={() => setShowPrint(false)}
+          onPrint={(rs, ss) => { setShowPrint(false); setPrintJob({ rooms: rs, sessions: ss }); }} />
+      )}
+      {printJob && (
+        <MakeupPrintSheets rooms={printJob.rooms} sessions={printJob.sessions} entries={scopedEntries} timeSlots={timeSlots}
+          subjects={subjects} teachers={teachers} onDone={() => setPrintJob(null)} />
+      )}
+
       <div className="flex items-start justify-between flex-wrap gap-3 print:hidden">
         <div>
           <h2 className="text-xl font-black text-slate-800">📆 ตารางสอนชดเชย</h2>
-          <p className="text-slate-400 text-sm">โรงเรียนหยุด 28 ธ.ค. 2569 – 3 ม.ค. 2570 · สอนชดเชยตามกำหนดด้านล่าง</p>
+          <p className="text-slate-400 text-sm">{MAKEUP_HOLIDAY_NOTE}</p>
         </div>
-        <div className="flex bg-slate-100 rounded-xl p-1 gap-0.5">
-          {([["school", "🏫 ทั้งโรงเรียน"], ["room", "🚪 รายห้อง"], ["teacher", "👤 รายครู"]] as const).map(([k, label]) => (
-            <button key={k} onClick={() => setMode(k)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-black ${mode === k ? "bg-white shadow text-slate-800" : "text-slate-500"}`}>{label}</button>
-          ))}
+        <div className="flex items-center gap-2 flex-wrap">
+          {isAdmin && (
+            <>
+              <button onClick={() => setShowSettings(true)}
+                className="px-3 py-2 rounded-xl border-2 border-teal-200 bg-teal-50 text-teal-700 font-black text-xs hover:bg-teal-100">⚙️ ตั้งค่าวันชดเชย</button>
+              <button onClick={() => setShowPrint(true)}
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-black text-xs">🖨️ พิมพ์ชดเชย (A4)</button>
+            </>
+          )}
+          <div className="flex bg-slate-100 rounded-xl p-1 gap-0.5">
+            {([["school", "🏫 ทั้งโรงเรียน"], ["room", "🚪 รายห้อง"], ["teacher", "👤 รายครู"]] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setMode(k)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-black ${mode === k ? "bg-white shadow text-slate-800" : "text-slate-500"}`}>{label}</button>
+            ))}
+          </div>
         </div>
       </div>
 
       {uncovered.length > 0 && (
         <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl px-4 py-3 print:hidden">
-          <p className="text-amber-700 font-black text-sm">⚠️ ยังไม่มีวันชดเชยให้: {uncovered.join(", ")} ของวันพุธ</p>
-          <p className="text-amber-600 text-xs font-bold">ห้องที่มีคาบเหล่านี้ในวันพุธจะไม่ถูกแสดงในตารางชดเชย — แก้ MAKEUP_SESSIONS เพื่อเพิ่ม เช่น ให้วันสุดท้ายสอน 2 คาบ</p>
+          <p className="text-amber-700 font-black text-sm">⚠️ ยังไม่มีวันชดเชยให้: {uncovered.join(", ")}</p>
+          <p className="text-amber-600 text-xs font-bold">ห้องที่มีคาบเหล่านี้จะไม่ถูกแสดงในตารางชดเชย — {isAdmin ? "กด “⚙️ ตั้งค่าวันชดเชย” เพื่อเพิ่มวัน" : "แจ้งแอดมินให้เพิ่มวันชดเชย"}</p>
         </div>
       )}
 
-      {/* ── ทั้งโรงเรียน: เลือกวัน แล้วดูทุกห้อง ── */}
-      {mode === "school" && (
+      {/* ── ทั้งโรงเรียน ── */}
+      {mode === "school" && session && (
         <>
           <div className="flex gap-2 flex-wrap print:hidden">
-            {MAKEUP_SESSIONS.map(s => (
+            {sortedSessions.map(s => (
               <button key={s.id} onClick={() => setSessionId(s.id)}
-                className={`px-3 py-2 rounded-xl border-2 text-xs font-black ${sessionId === s.id ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>
+                className={`px-3 py-2 rounded-xl border-2 text-xs font-black ${session.id === s.id ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>
                 {new Date(s.date + "T00:00:00").getDate()} {TH_MONTHS[new Date(s.date + "T00:00:00").getMonth()]}
-                <span className="font-bold opacity-70"> · {s.periods === "all" ? "ทั้งวัน" : s.periods[0]}</span>
+                <span className="font-bold opacity-70"> · {s.periods === "all" ? "ทั้งวัน" : s.periods.join(",")}</span>
               </button>
             ))}
           </div>
@@ -2457,7 +2887,7 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
             return (
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <SessionHeader s={session} />
-                <p className="px-4 py-2 text-xs text-slate-500 bg-slate-50 border-b border-slate-100">{session.note} · {rows.length} ห้อง</p>
+                <p className="px-4 py-2 text-xs text-slate-500 bg-slate-50 border-b border-slate-100">{session.note ? `${session.note} · ` : ""}{rows.length} ห้อง</p>
                 <div className="overflow-x-auto">
                   <table className="border-collapse w-full" style={{ minWidth: `${120 + maxCols * 130}px` }}>
                     <tbody>
@@ -2486,7 +2916,7 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
         </>
       )}
 
-      {/* ── รายห้อง: เลือกห้อง แล้วดูทุกวันชดเชย ── */}
+      {/* ── รายห้อง ── */}
       {mode === "room" && room && (
         <>
           <select value={room.id} onChange={e => setRoomId(e.target.value)} className={sel + " print:hidden"}>
@@ -2494,7 +2924,7 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
           </select>
           <h3 className="font-black text-slate-700">{room.grade_group} {room.room_name}</h3>
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {MAKEUP_SESSIONS.map(s => {
+            {sortedSessions.map(s => {
               const cells = getRoomSessionCells(room, s, scopedEntries, timeSlots);
               if (!cells.some(c => c.entry)) return null;
               return (
@@ -2510,7 +2940,7 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
         </>
       )}
 
-      {/* ── รายครู: เลือกครู แล้วดูว่าต้องไปสอนห้องไหนบ้าง ── */}
+      {/* ── รายครู ── */}
       {mode === "teacher" && (
         <>
           <select value={teacherId} onChange={e => setTeacherId(e.target.value)} className={sel + " print:hidden min-w-[240px]"}>
@@ -2521,7 +2951,7 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
             <div className="text-center py-12 text-slate-400 bg-white rounded-2xl border border-slate-200 text-sm font-bold">เลือกครูเพื่อดูตารางสอนชดเชย</div>
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {MAKEUP_SESSIONS.map(s => {
+              {sortedSessions.map(s => {
                 const items = sortedRooms.flatMap(r => getRoomSessionCells(r, s, scopedEntries, timeSlots)
                   .filter(({ entry }) => entry && (entry.teacher_id === teacherId || entry.teacher_id_2 === teacherId))
                   .map(({ slot, entry }) => ({ room: r, slot, entry: entry! })))
@@ -2534,7 +2964,7 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
                         <div key={`${r.id}-${slot.id}`} className="flex items-center gap-3 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2">
                           <div className="w-24 shrink-0">
                             <p className="text-xs font-black text-slate-600">{slot.slot_label}</p>
-                            <p className="text-[10px] text-slate-400">{timeLabel(s, slot)}</p>
+                            <p className="text-[10px] text-slate-400">{makeupTimeLabel(s, slot)}</p>
                           </div>
                           <p className="flex-1 text-sm font-bold text-slate-800 truncate">{(subjectOf(entry) as any)?.name_th ?? "—"}</p>
                           <span className="text-xs font-black text-teal-700 bg-teal-50 border border-teal-200 rounded-lg px-2 py-0.5 shrink-0">{r.room_name}</span>
@@ -2551,6 +2981,7 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
     </div>
   );
 }
+
 
 // ══════════════════════════════════════════════════════════════════════════════
 // ── Main Page ─────────────────────────────────────────────────────────────────
@@ -4576,9 +5007,9 @@ const totalScheduledPeriods = dashEntries.length;
           )}
           {viewMode === "makeup" && (
   <MakeupSchedulePanel
-    classrooms={classrooms} entries={entries} timeSlots={timeSlots}
-    subjects={subjects} teachers={teachers}
-  />
+  classrooms={classrooms} entries={entries} timeSlots={timeSlots}
+  subjects={subjects} teachers={teachers} isAdmin={isAdmin}
+/>
 )}
 
           {viewMode === "room" && !selectedClassroom && (

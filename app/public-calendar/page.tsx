@@ -1,20 +1,12 @@
 "use client";
 
 /**
- * ═══════════════════════════════════════════════════════════════
- * PUBLIC CALENDAR PAGE — สำหรับฝัง iframe ใน Wix
- * ═══════════════════════════════════════════════════════════════
- * แนะนำวาง path: app/public-calendar/page.tsx
+ * PUBLIC CALENDAR PAGE (v2 — redesigned)
+ * วางที่: app/public-calendar/page.tsx
  *
- * ต่างจาก CalendarPage หลักตรงที่:
- * 1. ไม่ต้อง login — ใช้ supabase client แบบ anon
- * 2. ดึงเฉพาะ events ที่ status='approved' และ is_public=true
- * 3. กรอง target_roles ให้เหลือเฉพาะ 'all' | 'student' | 'parent'
- * 4. ไม่มีปุ่มเพิ่ม/แก้ไข/อนุมัติ — เป็น read-only ล้วน
- * 5. ไม่มี top bar ของแอปหลัก (ไม่มีปุ่ม 🏠 กลับ dashboard) เพราะจะถูกฝังใน iframe
- *
- * ⚠️ ต้องตั้งค่า RLS Policy ใน Supabase ก่อนใช้งานจริง (ดูท้ายไฟล์)
- * ═══════════════════════════════════════════════════════════════
+ * - ไม่ต้อง login / read-only
+ * - แสดงเฉพาะ status='approved' + is_public=true + target_roles มี all/student/parent
+ * - Responsive: มือถือใช้งานง่าย, เดสก์ท็อปแสดงผลเต็ม
  */
 
 import { useEffect, useState, useMemo, useCallback } from "react";
@@ -23,10 +15,12 @@ import { createClient } from "@/lib/supabase/client";
 const supabase = createClient();
 
 // ══════════════════════════════════════════════════════
-// Types
+// Settings
 // ══════════════════════════════════════════════════════
-type EventStatus = "draft" | "pending" | "approved" | "rejected";
-type CalView = "month" | "week" | "day" | "agenda";
+const SCHOOL_NAME = "โรงเรียนวัดเขียนเขต"; // ← แก้ชื่อโรงเรียนตรงนี้
+const PUBLIC_AUDIENCES = ["all", "student", "parent"];
+
+type CalView = "agenda" | "month" | "week" | "day";
 
 interface CalEvent {
   id: string;
@@ -40,7 +34,7 @@ interface CalEvent {
   start_time?: string;
   end_time?: string;
   is_all_day: boolean;
-  status: EventStatus;
+  status: string;
   is_public: boolean;
   target_roles: string[];
   color_override?: string;
@@ -48,359 +42,418 @@ interface CalEvent {
   attachment_mimes?: string[];
 }
 
-// กลุ่มเป้าหมายที่อนุญาตให้แสดงบนเพจสาธารณะนี้
-const PUBLIC_AUDIENCES = ["all", "student", "parent"];
-
-// ══════════════════════════════════════════════════════
-// Config (เหมือนระบบหลัก)
-// ══════════════════════════════════════════════════════
-const CATEGORIES: Record<string, { label: string; color: string; light: string; text: string }> = {
-  academic:  { label: "วิชาการ",         color: "#185FA5", light: "#E6F1FB", text: "#0C447C" },
-  budget:    { label: "งบประมาณ",        color: "#0F6E56", light: "#D9F4EC", text: "#085041" },
-  general:   { label: "ทั่วไป",          color: "#6B7280", light: "#F3F4F6", text: "#374151" },
-  personnel: { label: "บุคคล",           color: "#854F0B", light: "#FAF0DC", text: "#5A3408" },
-  parent:    { label: "ผู้ปกครอง",       color: "#534AB7", light: "#EEECFB", text: "#3C3489" },
-  student:   { label: "กิจการนักเรียน",  color: "#3B6D11", light: "#EBF4D6", text: "#264708" },
-  holiday:   { label: "วันหยุด",         color: "#A32D2D", light: "#FAEAEA", text: "#791F1F" },
-  meeting:   { label: "ประชุม",          color: "#1e40af", light: "#dbeafe", text: "#1e3a8a" },
-  training:  { label: "อบรม",            color: "#7c3aed", light: "#ede9fe", text: "#5b21b6" },
-  important: { label: "วันสำคัญ",        color: "#b45309", light: "#fef3c7", text: "#92400e" },
+const CATEGORIES: Record<string, { label: string; color: string; text: string }> = {
+  academic:  { label: "วิชาการ",        color: "#2563eb", text: "#1e40af" },
+  budget:    { label: "งบประมาณ",       color: "#059669", text: "#065f46" },
+  general:   { label: "ทั่วไป",         color: "#64748b", text: "#334155" },
+  personnel: { label: "บุคคล",          color: "#b45309", text: "#78350f" },
+  parent:    { label: "ผู้ปกครอง",      color: "#7c3aed", text: "#5b21b6" },
+  student:   { label: "กิจการนักเรียน", color: "#65a30d", text: "#3f6212" },
+  holiday:   { label: "วันหยุด",        color: "#e11d48", text: "#9f1239" },
+  meeting:   { label: "ประชุม",         color: "#4f46e5", text: "#3730a3" },
+  training:  { label: "อบรม",           color: "#9333ea", text: "#6b21a8" },
+  important: { label: "วันสำคัญ",       color: "#ea580c", text: "#9a3412" },
 };
+const ALL_CATS = Object.keys(CATEGORIES);
 
 const TH_MONTHS = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
+const TH_MONTHS_SHORT = ["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."];
 const TH_DAYS_SHORT = ["อา","จ","อ","พ","พฤ","ศ","ส"];
 const TH_DAYS_FULL  = ["อาทิตย์","จันทร์","อังคาร","พุธ","พฤหัสบดี","ศุกร์","เสาร์"];
 
 // ══════════════════════════════════════════════════════
 // Helpers
 // ══════════════════════════════════════════════════════
-const ymd = (d: Date) => {
-  const y = d.getFullYear();
-  const m = String(d.getMonth()+1).padStart(2,"0");
-  const day = String(d.getDate()).padStart(2,"0");
-  return `${y}-${m}-${day}`;
-};
-const toDate = (s: string) => new Date(s+"T00:00:00");
-const addDays = (d: Date, n: number) => { const r=new Date(d); r.setDate(r.getDate()+n); return r; };
-const startOfWeek = (d: Date) => { const r=new Date(d); r.setDate(d.getDate()-d.getDay()); return r; };
+const ymd = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const toDate = (s: string) => new Date(s + "T00:00:00");
+const addDays = (d: Date, n: number) => { const r = new Date(d); r.setDate(r.getDate()+n); return r; };
+const startOfWeek = (d: Date) => { const r = new Date(d); r.setDate(d.getDate()-d.getDay()); return r; };
+
+const evColor = (ev: CalEvent) => ev.color_override ?? CATEGORIES[ev.categories?.[0]]?.color ?? "#64748b";
+const evText  = (ev: CalEvent) => ev.color_override ?? CATEGORIES[ev.categories?.[0]]?.text ?? "#334155";
 
 function thaiDate(iso: string) {
   const d = toDate(iso);
-  return `${d.getDate()} ${TH_MONTHS[d.getMonth()].slice(0,3)} ${d.getFullYear()+543}`;
+  return `${d.getDate()} ${TH_MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()+543}`;
 }
-function thaiTime(t?: string) {
-  if (!t) return "";
-  return t.slice(0,5) + " น.";
+function dateRangeLabel(s: string, e: string) {
+  if (s === e) return thaiDate(s);
+  const a = toDate(s), b = toDate(e);
+  if (a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear())
+    return `${a.getDate()}–${b.getDate()} ${TH_MONTHS_SHORT[b.getMonth()]} ${b.getFullYear()+543}`;
+  return `${thaiDate(s)} – ${thaiDate(e)}`;
 }
-function getCatColor(categories: string[]) {
-  return CATEGORIES[categories?.[0]]?.color ?? "#6B7280";
-}
-function getCatLight(categories: string[]) {
-  return CATEGORIES[categories?.[0]]?.light ?? "#F3F4F6";
-}
-function getCatText(categories: string[]) {
-  return CATEGORIES[categories?.[0]]?.text ?? "#374151";
+function timeLabel(ev: CalEvent) {
+  if (ev.is_all_day || !ev.start_time) return "ทั้งวัน";
+  return `${ev.start_time.slice(0,5)}${ev.end_time ? ` – ${ev.end_time.slice(0,5)}` : ""} น.`;
 }
 
 // ══════════════════════════════════════════════════════
-// EventPill
+// Icons
 // ══════════════════════════════════════════════════════
-function EventPill({ ev, onClick }: { ev: CalEvent; onClick: () => void }) {
-  const color = ev.color_override ?? getCatColor(ev.categories);
-  const light = ev.color_override ? ev.color_override+"22" : getCatLight(ev.categories);
-  const text  = ev.color_override ?? getCatText(ev.categories);
+const ICON_PATHS: Record<string, string> = {
+  calendar: "M8 2v3M16 2v3M3.5 9h17M5 4.5h14A1.5 1.5 0 0120.5 6v13a1.5 1.5 0 01-1.5 1.5H5A1.5 1.5 0 013.5 19V6A1.5 1.5 0 015 4.5z",
+  clock: "M12 7v5l3 2M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+  pin: "M12 21s-7-5.6-7-11a7 7 0 1114 0c0 5.4-7 11-7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z",
+  left: "M15 18l-6-6 6-6",
+  right: "M9 18l6-6-6-6",
+  close: "M6 6l12 12M18 6L6 18",
+  file: "M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8l-5-5zM14 3v5h5",
+};
+function Icon({ name, className = "w-4 h-4" }: { name: keyof typeof ICON_PATHS; className?: string }) {
   return (
-    <span onClick={onClick} style={{
-      display:"block", fontSize:11, fontWeight:600, padding:"2px 5px", marginBottom:2,
-      borderRadius:4, cursor:"pointer", overflow:"hidden", whiteSpace:"nowrap", textOverflow:"ellipsis",
-      background: light, color: text, borderLeft:`3px solid ${color}`,
-    }}>
-      {!ev.is_all_day && ev.start_time && <span style={{opacity:0.7}}>{thaiTime(ev.start_time)} </span>}
-      {ev.title}
-    </span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}
+      strokeLinecap="round" strokeLinejoin="round" className={className}>
+      <path d={ICON_PATHS[name]} />
+    </svg>
   );
 }
 
 // ══════════════════════════════════════════════════════
-// CategoryBadges
+// Small components
 // ══════════════════════════════════════════════════════
-function CatBadges({ cats }: { cats: string[] }) {
+function CatChips({ cats }: { cats: string[] }) {
   return (
-    <div style={{display:"flex",gap:4,flexWrap:"wrap"}}>
-      {(cats||[]).map(c => {
+    <>
+      {(cats || []).map(c => {
         const cfg = CATEGORIES[c];
         if (!cfg) return null;
         return (
-          <span key={c} style={{
-            background:cfg.light, color:cfg.text, fontSize:10, fontWeight:700,
-            padding:"2px 8px", borderRadius:12, border:`1px solid ${cfg.color}40`
-          }}>{cfg.label}</span>
+          <span key={c} className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full"
+            style={{ background: cfg.color + "14", color: cfg.text }}>
+            <span className="w-1.5 h-1.5 rounded-full" style={{ background: cfg.color }} />
+            {cfg.label}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+function EventPill({ ev, onClick, wrap }: { ev: CalEvent; onClick: () => void; wrap?: boolean }) {
+  return (
+    <button type="button" onClick={e => { e.stopPropagation(); onClick(); }}
+      className={`block w-full text-left text-[11px] font-semibold rounded-md px-1.5 py-1 hover:brightness-95 transition ${wrap ? "" : "truncate"}`}
+      style={{ background: evColor(ev) + "1A", color: evText(ev), borderLeft: `3px solid ${evColor(ev)}` }}>
+      {ev.title}
+    </button>
+  );
+}
+
+function EventCard({ ev, today, onClick }: { ev: CalEvent; today: string; onClick: () => void }) {
+  const color = evColor(ev);
+  const past = ev.end_date < today;
+  const ongoing = ev.start_date <= today && ev.end_date >= today;
+  const multi = ev.start_date !== ev.end_date;
+  return (
+    <button type="button" onClick={onClick}
+      className={`group w-full text-left bg-white rounded-2xl border border-slate-200/80 shadow-sm hover:shadow-md hover:-translate-y-px transition-all overflow-hidden flex ${past ? "opacity-60 hover:opacity-100" : ""}`}>
+      <span className="w-1.5 shrink-0" style={{ background: color }} />
+      <div className="flex-1 min-w-0 p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
+          <CatChips cats={ev.categories} />
+          {ongoing && (
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+              ● กำลังดำเนินการ
+            </span>
+          )}
+        </div>
+        <h3 className="font-semibold text-slate-800 text-[15px] leading-snug">{ev.title}</h3>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-slate-500">
+          <span className="inline-flex items-center gap-1.5"><Icon name="clock" className="w-3.5 h-3.5" />{timeLabel(ev)}</span>
+          {ev.location && <span className="inline-flex items-center gap-1.5"><Icon name="pin" className="w-3.5 h-3.5" />{ev.location}</span>}
+          {multi && <span className="inline-flex items-center gap-1.5"><Icon name="calendar" className="w-3.5 h-3.5" />{dateRangeLabel(ev.start_date, ev.end_date)}</span>}
+        </div>
+      </div>
+      <div className="hidden sm:flex items-center pr-3 text-slate-300 group-hover:text-slate-500 transition-colors">
+        <Icon name="right" className="w-5 h-5" />
+      </div>
+    </button>
+  );
+}
+
+function EmptyState({ text }: { text: string }) {
+  return (
+    <div className="text-center py-14 px-4 bg-white rounded-3xl border border-dashed border-slate-200">
+      <div className="mx-auto w-14 h-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mb-3">
+        <Icon name="calendar" className="w-7 h-7" />
+      </div>
+      <p className="text-sm font-medium text-slate-500">{text}</p>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════
+// Detail modal (bottom sheet บนมือถือ)
+// ══════════════════════════════════════════════════════
+function InfoRow({ icon, children }: { icon: keyof typeof ICON_PATHS; children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-3">
+      <span className="w-9 h-9 shrink-0 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center">
+        <Icon name={icon} className="w-[18px] h-[18px]" />
+      </span>
+      <div className="pt-1.5 text-sm text-slate-700 font-medium leading-snug">{children}</div>
+    </div>
+  );
+}
+
+function Attachment({ url, mime }: { url: string; mime?: string }) {
+  const name = url.split("?")[0].split("/").pop() ?? "ไฟล์แนบ";
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const isImg = mime ? mime.startsWith("image/") : ["jpg","jpeg","png","gif","webp"].includes(ext);
+  return (
+    <div className="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50">
+      {isImg && (
+        <a href={url} target="_blank" rel="noreferrer">
+          <img src={url} alt={name} className="w-full max-h-64 object-contain bg-slate-100" />
+        </a>
+      )}
+      <a href={url} target="_blank" rel="noreferrer"
+        className="flex items-center gap-3 px-3.5 py-3 hover:bg-slate-100 transition-colors">
+        <span className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+          <Icon name="file" className="w-[18px] h-[18px]" />
+        </span>
+        <span className="flex-1 min-w-0 text-sm font-semibold text-slate-700 truncate">{isImg ? "ดูรูปภาพ" : "เปิดเอกสารแนบ"}</span>
+        <span className="text-xs font-bold text-blue-600">เปิด ↗</span>
+      </a>
+    </div>
+  );
+}
+
+function EventModal({ ev, onClose }: { ev: CalEvent; onClose: () => void }) {
+  const color = evColor(ev);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/40 backdrop-blur-sm sm:p-4"
+      onClick={onClose}>
+      <div className="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden"
+        onClick={e => e.stopPropagation()}>
+        <div className="h-1.5 w-full shrink-0" style={{ background: color }} />
+        <div className="px-5 pt-4 pb-3 flex items-start gap-3 shrink-0">
+          <div className="flex-1 min-w-0">
+            <div className="flex flex-wrap gap-1.5 mb-2"><CatChips cats={ev.categories} /></div>
+            <h2 className="text-lg font-bold text-slate-800 leading-snug">{ev.title}</h2>
+          </div>
+          <button onClick={onClose} aria-label="ปิด"
+            className="w-9 h-9 shrink-0 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors">
+            <Icon name="close" className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="overflow-y-auto px-5 pb-5 space-y-4">
+          <div className="space-y-3">
+            <InfoRow icon="calendar">{dateRangeLabel(ev.start_date, ev.end_date)}</InfoRow>
+            <InfoRow icon="clock">{timeLabel(ev)}</InfoRow>
+            {ev.location && <InfoRow icon="pin">{ev.location}</InfoRow>}
+          </div>
+
+          {ev.description && (
+            <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-wrap">{ev.description}</p>
+          )}
+
+          {ev.schedule && (
+            <div className="rounded-2xl bg-slate-50 border border-slate-100 p-4">
+              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">กำหนดการ</p>
+              <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">{ev.schedule}</p>
+            </div>
+          )}
+
+          {(ev.attachment_urls ?? []).length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">เอกสารแนบ</p>
+              {ev.attachment_urls.map((url, i) => (
+                <Attachment key={i} url={url} mime={ev.attachment_mimes?.[i]} />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════
+// Views
+// ══════════════════════════════════════════════════════
+function AgendaView({ year, month, events, today, onEventClick }: {
+  year: number; month: number; events: CalEvent[]; today: string; onEventClick: (e: CalEvent) => void;
+}) {
+  const mStart = ymd(new Date(year, month, 1));
+  const mEnd = ymd(new Date(year, month + 1, 0));
+
+  const groups = useMemo(() => {
+    const map = new Map<string, CalEvent[]>();
+    events
+      .filter(e => e.end_date >= mStart && e.start_date <= mEnd)
+      .forEach(e => {
+        const key = e.start_date < mStart ? mStart : e.start_date;
+        map.set(key, [...(map.get(key) ?? []), e]);
+      });
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [events, mStart, mEnd]);
+
+  if (groups.length === 0) return <EmptyState text="ไม่มีกิจกรรมในเดือนนี้" />;
+
+  return (
+    <div className="space-y-5">
+      {groups.map(([date, evs]) => {
+        const d = toDate(date);
+        const isToday = date === today;
+        const dow = d.getDay();
+        return (
+          <section key={date} className="flex gap-3 sm:gap-4">
+            <div className="w-14 sm:w-16 shrink-0">
+              <div className={`sticky top-[150px] rounded-2xl text-center py-2.5 border ${
+                isToday ? "bg-blue-600 border-blue-600 text-white shadow-md shadow-blue-600/20" : "bg-white border-slate-200/80"}`}>
+                <div className={`text-[11px] font-semibold ${isToday ? "text-blue-100" : dow === 0 ? "text-rose-500" : dow === 6 ? "text-blue-500" : "text-slate-400"}`}>
+                  {TH_DAYS_FULL[dow]}
+                </div>
+                <div className={`text-2xl font-bold leading-tight ${isToday ? "text-white" : "text-slate-800"}`}>{d.getDate()}</div>
+                <div className={`text-[11px] font-medium ${isToday ? "text-blue-100" : "text-slate-400"}`}>{TH_MONTHS_SHORT[d.getMonth()]}</div>
+              </div>
+              {isToday && <p className="text-center text-[10px] font-bold text-blue-600 mt-1">วันนี้</p>}
+            </div>
+            <div className="flex-1 min-w-0 space-y-2.5">
+              {evs.map(ev => <EventCard key={ev.id} ev={ev} today={today} onClick={() => onEventClick(ev)} />)}
+            </div>
+          </section>
         );
       })}
     </div>
   );
 }
 
-// ══════════════════════════════════════════════════════
-// FilePreview (แสดงไฟล์แนบแบบดูอย่างเดียว)
-// ══════════════════════════════════════════════════════
-function FilePreview({ url, mimeHint }: { url: string; mimeHint?: string }) {
-  const name = url.split("?")[0].split("/").pop() ?? "ไฟล์";
-  const ext  = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
-  const isImg = mimeHint ? mimeHint.startsWith("image/") : ["jpg","jpeg","png","gif","webp"].includes(ext);
-  const isPdf = mimeHint ? mimeHint === "application/pdf" : ext === "pdf";
-
-  return (
-    <div style={{border:"1px solid #e0e7ff", borderRadius:10, overflow:"hidden", background:"#f8faff", marginBottom:8}}>
-      {isImg && (
-        <img src={url} alt={name} style={{width:"100%", maxHeight:200, objectFit:"contain", display:"block", background:"#f1f5f9", cursor:"pointer"}}
-          onClick={() => window.open(url, "_blank")} />
-      )}
-      {isPdf && (
-        <div className="bg-slate-50 px-4 py-6 text-center">
-          <div className="text-4xl mb-2">📄</div>
-          <a href={url} target="_blank" rel="noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700">
-            📂 เปิดดู PDF
-          </a>
-        </div>
-      )}
-      <div style={{padding:"8px 12px", display:"flex", alignItems:"center", gap:8, fontSize:12, borderTop:"1px solid #e0e7ff"}}>
-        <span>{isPdf ? "📄" : isImg ? "🖼️" : "📎"}</span>
-        <span style={{flex:1, fontWeight:600, color:"#1e3a8a", overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap"}}>{name}</span>
-        <a href={url} target="_blank" rel="noreferrer" style={{color:"#3b82f6", fontWeight:700, fontSize:11, textDecoration:"none"}}>เปิด ↗</a>
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════
-// Read-only Event Modal
-// ══════════════════════════════════════════════════════
-function ReadOnlyModal({ event, onClose }: { event: CalEvent; onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white w-full max-w-xl rounded-2xl shadow-2xl flex flex-col max-h-[92vh]" onClick={e=>e.stopPropagation()}>
-        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="w-3 h-3 rounded-full shrink-0" style={{background: getCatColor(event.categories)}} />
-            <h3 className="font-bold text-slate-800 text-base">รายละเอียดกิจกรรม</h3>
-          </div>
-          <button onClick={onClose} className="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 text-lg">✕</button>
-        </div>
-        <div className="overflow-y-auto flex-1 px-6 py-5 space-y-3">
-          <h2 className="text-lg font-bold text-slate-800">{event.title}</h2>
-          <CatBadges cats={event.categories} />
-          <div className="text-sm text-slate-600 space-y-1">
-            <p>📅 {thaiDate(event.start_date)}{event.start_date !== event.end_date && ` – ${thaiDate(event.end_date)}`}</p>
-            {!event.is_all_day && event.start_time && (
-              <p>🕐 {thaiTime(event.start_time)}{event.end_time ? ` – ${thaiTime(event.end_time)}` : ""}</p>
-            )}
-            {event.location && <p>📍 {event.location}</p>}
-            {event.description && <p className="whitespace-pre-wrap mt-2">{event.description}</p>}
-            {event.schedule && <div className="bg-blue-50 rounded-xl p-3 mt-2 text-slate-700 whitespace-pre-wrap text-sm">{event.schedule}</div>}
-          </div>
-          {(event.attachment_urls??[]).length > 0 && (
-            <div>
-              <p className="text-xs font-bold text-slate-400 mb-2">เอกสารแนบ</p>
-              {event.attachment_urls.map((url,i)=>(
-                <FilePreview key={i} url={url} mimeHint={event.attachment_mimes?.[i]} />
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="px-6 py-4 border-t border-slate-100 flex justify-end shrink-0 bg-slate-50 rounded-b-2xl">
-          <button onClick={onClose} className="px-4 py-2.5 rounded-xl border-2 border-slate-200 bg-white text-slate-600 text-sm font-medium">ปิด</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════
-// Month View
-// ══════════════════════════════════════════════════════
-function MonthView({ year, month, events, today, onDayClick, onEventClick }: {
-  year: number; month: number; events: CalEvent[];
-  today: string; onDayClick: (d:string)=>void; onEventClick: (e:CalEvent)=>void;
+function MonthView({ year, month, events, today, selected, onSelect, onEventClick }: {
+  year: number; month: number; events: CalEvent[]; today: string; selected: string;
+  onSelect: (d: string) => void; onEventClick: (e: CalEvent) => void;
 }) {
-  const firstDay = new Date(year, month, 1);
-  const lastDay  = new Date(year, month+1, 0);
-  const startPad = firstDay.getDay();
-  const total    = Math.ceil((startPad+lastDay.getDate())/7)*7;
-  const cells: (Date|null)[] = Array.from({length:total},(_,i)=>{
-    const n=i-startPad+1;
-    return n>=1&&n<=lastDay.getDate() ? new Date(year,month,n) : null;
+  const first = new Date(year, month, 1);
+  const last = new Date(year, month + 1, 0);
+  const pad = first.getDay();
+  const total = Math.ceil((pad + last.getDate()) / 7) * 7;
+  const cells: (Date | null)[] = Array.from({ length: total }, (_, i) => {
+    const n = i - pad + 1;
+    return n >= 1 && n <= last.getDate() ? new Date(year, month, n) : null;
   });
+  const selEvs = events.filter(e => e.start_date <= selected && e.end_date >= selected);
+  const selD = toDate(selected);
 
   return (
-    <div className="flex flex-col h-full">
-      <div className="grid grid-cols-7 border-b border-slate-200 shrink-0">
-        {TH_DAYS_SHORT.map((d,i)=>(
-          <div key={i} className={`text-center py-2 text-xs font-bold ${i===0?"text-red-500":i===6?"text-blue-500":"text-slate-400"}`}>{d}</div>
-        ))}
-      </div>
-      <div className="grid grid-cols-7 flex-1" style={{borderLeft:"0.5px solid #e2e8f0"}}>
-        {cells.map((d,i)=>{
-          const isToday = d&&ymd(d)===today;
-          const ds = d?ymd(d):"";
-          const dayEvs = d ? events.filter(e=>e.start_date<=ds&&e.end_date>=ds) : [];
-          return (
-            <div key={i} onClick={()=>d&&onDayClick(ymd(d))}
-              style={{borderRight:"0.5px solid #e2e8f0",borderBottom:"0.5px solid #e2e8f0",minHeight:90}}
-              className={`p-1 cursor-pointer transition-colors ${!d?"bg-slate-50":isToday?"bg-blue-50":"bg-white hover:bg-slate-50"}`}>
-              {d && (
-                <div className="mb-1">
-                  <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold ${
-                    isToday?"bg-blue-600 text-white":d.getDay()===0?"text-red-500":d.getDay()===6?"text-blue-600":"text-slate-600"}`}>
+    <div className="space-y-5">
+      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-sm overflow-hidden">
+        <div className="grid grid-cols-7 bg-slate-50/80 border-b border-slate-100">
+          {TH_DAYS_SHORT.map((d, i) => (
+            <div key={i} className={`text-center py-2.5 text-xs font-bold ${i === 0 ? "text-rose-500" : i === 6 ? "text-blue-500" : "text-slate-400"}`}>{d}</div>
+          ))}
+        </div>
+        <div className="grid grid-cols-7">
+          {cells.map((d, i) => {
+            const cellCls = "min-h-[58px] md:min-h-[108px] border-b border-r border-slate-100";
+            if (!d) return <div key={i} className={`${cellCls} bg-slate-50/50`} />;
+            const ds = ymd(d);
+            const evs = events.filter(e => e.start_date <= ds && e.end_date >= ds);
+            const isToday = ds === today;
+            const isSel = ds === selected;
+            return (
+              <div key={i} onClick={() => onSelect(ds)}
+                className={`${cellCls} p-1 md:p-1.5 cursor-pointer transition-colors ${isSel ? "bg-blue-50/80" : "hover:bg-slate-50"}`}>
+                <div className="flex justify-center md:justify-start">
+                  <span className={`w-7 h-7 flex items-center justify-center rounded-full text-[13px] font-semibold ${
+                    isToday ? "bg-blue-600 text-white" : isSel ? "bg-blue-100 text-blue-700"
+                    : d.getDay() === 0 ? "text-rose-500" : d.getDay() === 6 ? "text-blue-500" : "text-slate-600"}`}>
                     {d.getDate()}
                   </span>
                 </div>
-              )}
-              {dayEvs.slice(0,3).map(ev=>(
-                <EventPill key={ev.id} ev={ev} onClick={()=>onEventClick(ev)}/>
-              ))}
-              {dayEvs.length>3 && <span className="text-[10px] text-slate-400 font-bold px-1">+{dayEvs.length-3}</span>}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════
-// Week View
-// ══════════════════════════════════════════════════════
-function WeekView({ currentDate, events, today, onEventClick, onDayClick }: {
-  currentDate: Date; events: CalEvent[]; today: string;
-  onEventClick:(e:CalEvent)=>void; onDayClick:(d:string)=>void;
-}) {
-  const ws = startOfWeek(currentDate);
-  const days = Array.from({length:7},(_,i)=>addDays(ws,i));
-  return (
-    <div>
-      <div className="grid grid-cols-7 border-b border-slate-200">
-        {days.map((d,i)=>{
-          const ds=ymd(d); const isT=ds===today;
-          return (
-            <div key={i} onClick={()=>onDayClick(ds)}
-              className={`text-center py-3 cursor-pointer transition-colors ${isT?"bg-blue-50":"hover:bg-slate-50"}`}>
-              <div className={`text-xs font-bold mb-1 ${d.getDay()===0?"text-red-400":d.getDay()===6?"text-blue-400":"text-slate-400"}`}>{TH_DAYS_SHORT[d.getDay()]}</div>
-              <div className={`inline-flex items-center justify-center w-8 h-8 rounded-full text-sm font-bold ${isT?"bg-blue-600 text-white":"text-slate-700"}`}>{d.getDate()}</div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="grid grid-cols-7" style={{borderLeft:"0.5px solid #e2e8f0"}}>
-        {days.map((d,i)=>{
-          const ds=ymd(d);
-          const dayEvs=events.filter(e=>e.start_date<=ds&&e.end_date>=ds);
-          return (
-            <div key={i} style={{borderRight:"0.5px solid #e2e8f0",minHeight:220}} className="p-1.5 bg-white">
-              {dayEvs.map(ev=><EventPill key={ev.id} ev={ev} onClick={()=>onEventClick(ev)}/>)}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════
-// Day View
-// ══════════════════════════════════════════════════════
-function DayView({ currentDate, events, today, onEventClick }: {
-  currentDate: Date; events: CalEvent[]; today: string; onEventClick:(e:CalEvent)=>void;
-}) {
-  const ds = ymd(currentDate);
-  const dayEvs = events.filter(e=>e.start_date<=ds&&e.end_date>=ds)
-    .sort((a,b)=>(a.start_time??"00:00")<(b.start_time??"00:00")?-1:1);
-  const isToday = ds===today;
-
-  return (
-    <div className="p-5 max-w-2xl mx-auto">
-      <div className={`text-center mb-5 p-4 rounded-2xl border ${isToday?"bg-blue-50 border-blue-200":"bg-slate-50 border-slate-200"}`}>
-        <p className="text-sm font-medium text-slate-400">{TH_DAYS_FULL[currentDate.getDay()]}</p>
-        <p className={`text-4xl font-bold ${isToday?"text-blue-600":"text-slate-800"}`}>{currentDate.getDate()}</p>
-        <p className="text-sm text-slate-400">{TH_MONTHS[currentDate.getMonth()]} {currentDate.getFullYear()+543}</p>
-      </div>
-      {dayEvs.length===0 ? (
-        <div className="text-center py-12 text-slate-400 text-sm bg-slate-50 rounded-2xl">ไม่มีกิจกรรมในวันนี้</div>
-      ) : (
-        <div className="space-y-3">
-          {dayEvs.map(ev=>{
-            const color = ev.color_override ?? getCatColor(ev.categories);
-            const light = ev.color_override ? ev.color_override+"11" : getCatLight(ev.categories);
-            const text  = ev.color_override ?? getCatText(ev.categories);
-            return (
-              <div key={ev.id} onClick={()=>onEventClick(ev)}
-                style={{borderLeft:`5px solid ${color}`, background:light}}
-                className="rounded-r-2xl px-5 py-4 cursor-pointer hover:brightness-95 transition-all">
-                <p className="font-bold text-base" style={{color:text}}>{ev.title}</p>
-                <CatBadges cats={ev.categories} />
-                <div className="flex flex-wrap gap-3 mt-1.5 text-xs text-slate-500">
-                  {ev.is_all_day ? <span>📅 ทั้งวัน</span> : ev.start_time && (
-                    <span>🕐 {thaiTime(ev.start_time)}{ev.end_time?` – ${thaiTime(ev.end_time)}`:""}</span>
-                  )}
-                  {ev.location && <span>📍 {ev.location}</span>}
+                {/* มือถือ: จุดสี */}
+                <div className="flex md:hidden justify-center gap-0.5 mt-1 flex-wrap">
+                  {evs.slice(0, 3).map(ev => <span key={ev.id} className="w-1.5 h-1.5 rounded-full" style={{ background: evColor(ev) }} />)}
                 </div>
-                {ev.schedule && (
-                  <div className="mt-2 bg-white/60 rounded-lg px-3 py-2 text-xs text-slate-600 font-mono whitespace-pre-wrap">
-                    {ev.schedule}
-                  </div>
-                )}
+                {/* เดสก์ท็อป: แถบกิจกรรม */}
+                <div className="hidden md:block mt-1 space-y-0.5">
+                  {evs.slice(0, 2).map(ev => <EventPill key={ev.id} ev={ev} onClick={() => onEventClick(ev)} />)}
+                  {evs.length > 2 && <p className="text-[11px] text-slate-400 font-semibold px-1">+{evs.length - 2} รายการ</p>}
+                </div>
               </div>
             );
           })}
         </div>
-      )}
+      </div>
+
+      {/* กิจกรรมของวันที่เลือก */}
+      <div>
+        <h3 className="text-sm font-bold text-slate-700 mb-2.5 px-1">
+          {selD.getDate()} {TH_MONTHS[selD.getMonth()]} {selD.getFullYear() + 543}
+          <span className="text-slate-400 font-medium"> · {selEvs.length} กิจกรรม</span>
+        </h3>
+        {selEvs.length === 0
+          ? <p className="text-sm text-slate-400 bg-white rounded-2xl border border-dashed border-slate-200 text-center py-6">ไม่มีกิจกรรมในวันนี้</p>
+          : <div className="space-y-2.5">{selEvs.map(ev => <EventCard key={ev.id} ev={ev} today={today} onClick={() => onEventClick(ev)} />)}</div>}
+      </div>
     </div>
   );
 }
 
-// ══════════════════════════════════════════════════════
-// Agenda View
-// ══════════════════════════════════════════════════════
-function AgendaView({ events, onEventClick }: { events: CalEvent[]; onEventClick:(e:CalEvent)=>void; }) {
-  const sorted = [...events].sort((a,b)=>a.start_date.localeCompare(b.start_date));
-  const groups: {key:string;label:string;items:CalEvent[]}[] = [];
-  for (const ev of sorted) {
-    const d = toDate(ev.start_date);
-    const key = `${d.getFullYear()}-${d.getMonth()}`;
-    const last = groups[groups.length-1];
-    if (last?.key===key) last.items.push(ev);
-    else groups.push({key, label:`${TH_MONTHS[d.getMonth()]} ${d.getFullYear()+543}`, items:[ev]});
-  }
-  if (!sorted.length) return <div className="text-center py-16 text-slate-400 text-sm">ไม่มีกิจกรรม</div>;
+function WeekView({ currentDate, events, today, onEventClick, onDayClick }: {
+  currentDate: Date; events: CalEvent[]; today: string;
+  onEventClick: (e: CalEvent) => void; onDayClick: (d: string) => void;
+}) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(currentDate), i));
   return (
-    <div className="p-4 space-y-6 max-w-3xl mx-auto">
-      {groups.map(g=>(
-        <div key={g.key}>
-          <h3 className="text-sm font-bold text-slate-400 uppercase tracking-wider mb-3 border-b border-slate-200 pb-2">{g.label}</h3>
-          <div className="space-y-2">
-            {g.items.map(ev=>{
-              const d=toDate(ev.start_date);
-              const color=ev.color_override??getCatColor(ev.categories);
-              return (
-                <div key={ev.id} onClick={()=>onEventClick(ev)} className="flex gap-3 items-start cursor-pointer group">
-                  <div className="text-center w-10 shrink-0">
-                    <div className="text-lg font-bold leading-none text-slate-700">{d.getDate()}</div>
-                    <div className="text-[10px] text-slate-400">{TH_DAYS_SHORT[d.getDay()]}</div>
-                  </div>
-                  <div className="w-1 self-stretch rounded-full shrink-0 mt-1" style={{background:color}}/>
-                  <div className="flex-1 bg-white border border-slate-200 rounded-xl px-3 py-2.5 group-hover:border-slate-300 transition-colors">
-                    <p className="font-bold text-slate-800 text-sm truncate">{ev.title}</p>
-                    <div className="flex gap-2 mt-1 flex-wrap">
-                      <CatBadges cats={ev.categories}/>
-                      {ev.location&&<span className="text-xs text-slate-400">📍 {ev.location}</span>}
-                      {!ev.is_all_day&&ev.start_time&&<span className="text-xs text-slate-400">🕐 {thaiTime(ev.start_time)}</span>}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+    <div className="grid grid-cols-1 md:grid-cols-7 gap-2.5">
+      {days.map((d, i) => {
+        const ds = ymd(d);
+        const isT = ds === today;
+        const evs = events.filter(e => e.start_date <= ds && e.end_date >= ds);
+        return (
+          <div key={i} className={`rounded-2xl bg-white p-3 border ${isT ? "border-blue-300 ring-2 ring-blue-100" : "border-slate-200/80"}`}>
+            <button onClick={() => onDayClick(ds)} className="flex md:flex-col items-baseline md:items-start gap-2 md:gap-0 mb-2">
+              <span className={`text-xs font-bold ${d.getDay() === 0 ? "text-rose-500" : d.getDay() === 6 ? "text-blue-500" : "text-slate-400"}`}>
+                <span className="md:hidden">{TH_DAYS_FULL[d.getDay()]}</span>
+                <span className="hidden md:inline">{TH_DAYS_SHORT[d.getDay()]}</span>
+              </span>
+              <span className={`text-xl font-bold ${isT ? "text-blue-600" : "text-slate-800"}`}>{d.getDate()}</span>
+            </button>
+            <div className="space-y-1 md:min-h-[140px]">
+              {evs.length === 0
+                ? <p className="text-xs text-slate-300">—</p>
+                : evs.map(ev => <EventPill key={ev.id} ev={ev} wrap onClick={() => onEventClick(ev)} />)}
+            </div>
           </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function DayView({ currentDate, events, today, onEventClick }: {
+  currentDate: Date; events: CalEvent[]; today: string; onEventClick: (e: CalEvent) => void;
+}) {
+  const ds = ymd(currentDate);
+  const isToday = ds === today;
+  const evs = events
+    .filter(e => e.start_date <= ds && e.end_date >= ds)
+    .sort((a, b) => (a.start_time ?? "00:00").localeCompare(b.start_time ?? "00:00"));
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <div className={`text-center rounded-3xl py-5 border ${isToday ? "bg-blue-600 border-blue-600 text-white shadow-lg shadow-blue-600/20" : "bg-white border-slate-200/80"}`}>
+        <p className={`text-sm font-medium ${isToday ? "text-blue-100" : "text-slate-400"}`}>{TH_DAYS_FULL[currentDate.getDay()]}</p>
+        <p className="text-5xl font-bold leading-tight">{currentDate.getDate()}</p>
+        <p className={`text-sm ${isToday ? "text-blue-100" : "text-slate-400"}`}>{TH_MONTHS[currentDate.getMonth()]} {currentDate.getFullYear() + 543}</p>
+      </div>
+      {evs.length === 0
+        ? <EmptyState text="ไม่มีกิจกรรมในวันนี้" />
+        : <div className="space-y-2.5">{evs.map(ev => <EventCard key={ev.id} ev={ev} today={today} onClick={() => onEventClick(ev)} />)}</div>}
+    </div>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div className="space-y-3 animate-pulse">
+      {[0, 1, 2].map(i => (
+        <div key={i} className="flex gap-3">
+          <div className="w-14 h-20 rounded-2xl bg-slate-200/70" />
+          <div className="flex-1 h-20 rounded-2xl bg-slate-200/70" />
         </div>
       ))}
     </div>
@@ -408,63 +461,25 @@ function AgendaView({ events, onEventClick }: { events: CalEvent[]; onEventClick
 }
 
 // ══════════════════════════════════════════════════════
-// Mini Calendar
-// ══════════════════════════════════════════════════════
-function MiniCal({ year, month, today, hasEv, onSelect, selected }: {
-  year:number; month:number; today:string; hasEv:(d:string)=>boolean;
-  onSelect:(d:string)=>void; selected:string;
-}) {
-  const first=new Date(year,month,1); const last=new Date(year,month+1,0);
-  const pad=first.getDay(); const total=Math.ceil((pad+last.getDate())/7)*7;
-  const cells:(number|null)[]=Array.from({length:total},(_,i)=>{const n=i-pad+1;return n>=1&&n<=last.getDate()?n:null;});
-  return (
-    <div>
-      <div className="grid grid-cols-7 mb-1">
-        {TH_DAYS_SHORT.map((d,i)=>(
-          <div key={i} className={`text-center text-[10px] font-bold pb-1 ${i===0?"text-red-400":i===6?"text-blue-400":"text-slate-400"}`}>{d}</div>
-        ))}
-      </div>
-      <div className="grid grid-cols-7 gap-y-0.5">
-        {cells.map((n,i)=>{
-          if (!n) return <div key={i}/>;
-          const ds=ymd(new Date(year,month,n));
-          const isTd=ds===today; const isSel=ds===selected; const has=hasEv(ds);
-          return (
-            <button key={i} type="button" onClick={()=>onSelect(ds)}
-              className={`w-full aspect-square flex flex-col items-center justify-center rounded-lg text-[11px] font-bold transition-colors relative ${
-                isSel?"bg-blue-600 text-white":isTd?"bg-blue-100 text-blue-700":"hover:bg-slate-100 text-slate-600"}`}>
-              {n}
-              {has&&!isSel&&<span className="absolute bottom-0.5 w-1 h-1 rounded-full bg-blue-400"/>}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-// ══════════════════════════════════════════════════════
-// Main Public Page
+// Main page
 // ══════════════════════════════════════════════════════
 export default function PublicCalendarPage() {
-  const [events,   setEvents]   = useState<CalEvent[]>([]);
-  const [loading,  setLoading]  = useState(true);
-  const [view,     setView]     = useState<CalView>("month");
-  const [curDate,  setCurDate]  = useState(()=>new Date());
-  const todayDate  = useMemo(()=>new Date(),[]);
-  const todayStr   = useMemo(()=>ymd(todayDate),[todayDate]);
+  const todayDate = useMemo(() => new Date(), []);
+  const todayStr = useMemo(() => ymd(todayDate), [todayDate]);
+
+  const [events, setEvents] = useState<CalEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState<CalView>("agenda");
+  const [curDate, setCurDate] = useState(() => new Date());
   const [selected, setSelected] = useState(todayStr);
-  const [modalEv,  setModalEv]  = useState<CalEvent|null>(null);
-  const [catFilter,setCatFilter]= useState<Set<string>>(new Set(Object.keys(CATEGORIES)));
+  const [modalEv, setModalEv] = useState<CalEvent | null>(null);
+  const [catFilter, setCatFilter] = useState<Set<string>>(new Set(ALL_CATS));
 
   const loadEvents = useCallback(async () => {
     setLoading(true);
-    const from = ymd(new Date(curDate.getFullYear(), curDate.getMonth()-1, 1));
-    const to   = ymd(new Date(curDate.getFullYear(), curDate.getMonth()+2, 0));
+    const from = ymd(new Date(curDate.getFullYear(), curDate.getMonth() - 1, 1));
+    const to = ymd(new Date(curDate.getFullYear(), curDate.getMonth() + 2, 0));
 
-    // ★ ดึงเฉพาะกิจกรรมที่อนุมัติแล้ว + เผยแพร่สาธารณะ + อยู่ในช่วงเดือนที่ดู
-    //   หมายเหตุ: ถ้าอยากกรอง target_roles ที่ระดับ query เลย ให้ใช้
-    //   .overlaps("target_roles", PUBLIC_AUDIENCES) แทนการกรองฝั่ง client ด้านล่าง
     const { data } = await (supabase.from("calendar_events") as any)
       .select("id,title,description,schedule,categories,location,start_date,end_date,start_time,end_time,is_all_day,status,is_public,target_roles,color_override,attachment_urls,attachment_mimes")
       .eq("status", "approved")
@@ -473,116 +488,133 @@ export default function PublicCalendarPage() {
       .lte("start_date", to)
       .order("start_date", { ascending: true });
 
-    // ★ กรองอีกชั้นฝั่ง client: ต้องมี target_roles ที่ตรงกับกลุ่มเป้าหมายสาธารณะ
-    const filtered = ((data || []) as CalEvent[]).filter(ev =>
+    setEvents(((data || []) as CalEvent[]).filter(ev =>
       (ev.target_roles || []).some(r => PUBLIC_AUDIENCES.includes(r))
-    );
-    setEvents(filtered);
+    ));
     setLoading(false);
   }, [curDate]);
 
   useEffect(() => { loadEvents(); }, [loadEvents]);
 
-  const filteredEvents = useMemo(() =>
-    events.filter(ev => {
-      const cats = ev.categories || [];
-      if (!cats.some(c => catFilter.has(c)) && cats.length > 0) return false;
-      return true;
-    }), [events, catFilter]);
+  const filteredEvents = useMemo(() => events.filter(ev => {
+    const cats = ev.categories || [];
+    return cats.length === 0 || cats.some(c => catFilter.has(c));
+  }), [events, catFilter]);
 
-  function navigate(dir: 1|-1) {
+  const allOn = catFilter.size === ALL_CATS.length;
+  function toggleCat(k: string) {
+    setCatFilter(prev => {
+      if (prev.size === ALL_CATS.length) return new Set([k]);
+      const s = new Set(prev);
+      s.has(k) ? s.delete(k) : s.add(k);
+      return s.size === 0 ? new Set(ALL_CATS) : s;
+    });
+  }
+
+  function navigate(dir: 1 | -1) {
     const d = new Date(curDate);
-    if (view==="month") d.setMonth(d.getMonth()+dir);
-    else if (view==="week") d.setDate(d.getDate()+dir*7);
-    else d.setDate(d.getDate()+dir);
+    if (view === "month" || view === "agenda") { d.setDate(1); d.setMonth(d.getMonth() + dir); }
+    else if (view === "week") d.setDate(d.getDate() + dir * 7);
+    else d.setDate(d.getDate() + dir);
     setCurDate(d);
   }
 
-  function getTitle() {
-    if (view==="month") return `${TH_MONTHS[curDate.getMonth()]} ${curDate.getFullYear()+543}`;
-    if (view==="week") {
-      const ws=startOfWeek(curDate); const we=addDays(ws,6);
-      return `${ws.getDate()} – ${we.getDate()} ${TH_MONTHS[we.getMonth()]} ${we.getFullYear()+543}`;
+  function goDay(ds: string) { setSelected(ds); setCurDate(toDate(ds)); setView("day"); }
+
+  const title = (() => {
+    if (view === "month" || view === "agenda") return `${TH_MONTHS[curDate.getMonth()]} ${curDate.getFullYear() + 543}`;
+    if (view === "week") {
+      const ws = startOfWeek(curDate), we = addDays(ws, 6);
+      return `${ws.getDate()} – ${we.getDate()} ${TH_MONTHS_SHORT[we.getMonth()]} ${we.getFullYear() + 543}`;
     }
-    if (view==="day") return `${curDate.getDate()} ${TH_MONTHS[curDate.getMonth()]} ${curDate.getFullYear()+543}`;
-    return "รายการกิจกรรม";
-  }
+    return `${curDate.getDate()} ${TH_MONTHS[curDate.getMonth()]} ${curDate.getFullYear() + 543}`;
+  })();
+
+  const VIEWS: [CalView, string][] = [["agenda", "รายการ"], ["month", "เดือน"], ["week", "สัปดาห์"], ["day", "วัน"]];
 
   return (
-    <div className="h-screen flex flex-col bg-slate-50 overflow-hidden">
-      {/* Top bar — ไม่มีปุ่มกลับหน้าแรก / ไม่มีปุ่มเพิ่มกิจกรรม */}
-      <div className="shrink-0 bg-white border-b border-slate-200 shadow-sm z-40">
-        <div className="flex items-center gap-3 px-4 py-3 flex-wrap">
-          <div className="flex items-center gap-1.5">
-            <button onClick={()=>navigate(-1)} className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 font-bold">‹</button>
-            <span className="font-bold text-slate-800 text-sm sm:text-base min-w-[150px] sm:min-w-[200px] text-center">{getTitle()}</span>
-            <button onClick={()=>navigate(1)} className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-600 font-bold">›</button>
-            <button onClick={()=>{setCurDate(todayDate);setSelected(todayStr);}}
-              className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-500 hover:bg-slate-50">วันนี้</button>
+    <div className="min-h-screen bg-slate-50 text-slate-800"
+      style={{ fontFamily: "'Noto Sans Thai','Sarabun',system-ui,-apple-system,sans-serif" }}>
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600;700&display=swap');
+        .no-scrollbar::-webkit-scrollbar{display:none}.no-scrollbar{scrollbar-width:none}`}</style>
+
+      {/* ── Header ── */}
+      <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
+        <div className="max-w-5xl mx-auto px-4 pt-3.5 pb-3 space-y-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-md shadow-blue-600/25 shrink-0">
+              <Icon name="calendar" className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold leading-tight">ปฏิทินกิจกรรม</h1>
+              <p className="text-xs text-slate-400 font-medium truncate">{SCHOOL_NAME}</p>
+            </div>
           </div>
-          <div className="flex-1"/>
-          <div className="flex gap-0.5 bg-slate-100 p-1 rounded-xl">
-            {(["month","week","day","agenda"] as CalView[]).map(v=>(
-              <button key={v} onClick={()=>setView(v)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all ${view===v?"bg-white text-slate-800 shadow-sm":"text-slate-500 hover:text-slate-700"}`}>
-                {v==="month"?"เดือน":v==="week"?"สัปดาห์":v==="day"?"วัน":"รายการ"}
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-1">
+              <button onClick={() => navigate(-1)} aria-label="ก่อนหน้า"
+                className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors">
+                <Icon name="left" className="w-5 h-5" />
               </button>
-            ))}
+              <span className="font-bold text-[15px] min-w-[140px] sm:min-w-[170px] text-center">{title}</span>
+              <button onClick={() => navigate(1)} aria-label="ถัดไป"
+                className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center transition-colors">
+                <Icon name="right" className="w-5 h-5" />
+              </button>
+              <button onClick={() => { setCurDate(new Date()); setSelected(todayStr); }}
+                className="ml-1 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors">
+                วันนี้
+              </button>
+            </div>
+
+            <div className="ml-auto flex p-1 bg-slate-100 rounded-xl">
+              {VIEWS.map(([v, l]) => (
+                <button key={v} onClick={() => setView(v)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${view === v ? "bg-white text-blue-600 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* หมวดหมู่ — แถวเลื่อนแนวนอน */}
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar -mx-4 px-4 pb-0.5">
+            <button onClick={() => setCatFilter(new Set(ALL_CATS))}
+              className={`shrink-0 text-xs font-bold px-3 py-1.5 rounded-full border transition-all ${allOn ? "bg-slate-800 text-white border-slate-800" : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"}`}>
+              ทั้งหมด
+            </button>
+            {ALL_CATS.map(k => {
+              const c = CATEGORIES[k];
+              const on = !allOn && catFilter.has(k);
+              return (
+                <button key={k} onClick={() => toggleCat(k)}
+                  className="shrink-0 inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition-all"
+                  style={on
+                    ? { background: c.color + "18", borderColor: c.color, color: c.text }
+                    : { background: "#fff", borderColor: "#e2e8f0", color: "#64748b" }}>
+                  <span className="w-2 h-2 rounded-full" style={{ background: c.color }} />
+                  {c.label}
+                </button>
+              );
+            })}
           </div>
         </div>
-      </div>
+      </header>
 
-      {/* Body */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Sidebar */}
-        <aside className="w-56 shrink-0 border-r border-slate-200 bg-white p-4 overflow-y-auto hidden lg:flex flex-col gap-5">
-          <MiniCal year={curDate.getFullYear()} month={curDate.getMonth()}
-            today={todayStr} selected={selected}
-            hasEv={d=>filteredEvents.some(e=>e.start_date<=d&&e.end_date>=d)}
-            onSelect={d=>{setSelected(d);setCurDate(toDate(d));if(view!=="month")setView("day");}}/>
+      {/* ── Content ── */}
+      <main className="max-w-5xl mx-auto px-4 py-5 sm:py-6">
+        {loading ? <Skeleton /> : (
+          <>
+            {view === "agenda" && <AgendaView year={curDate.getFullYear()} month={curDate.getMonth()} events={filteredEvents} today={todayStr} onEventClick={setModalEv} />}
+            {view === "month" && <MonthView year={curDate.getFullYear()} month={curDate.getMonth()} events={filteredEvents} today={todayStr} selected={selected} onSelect={setSelected} onEventClick={setModalEv} />}
+            {view === "week" && <WeekView currentDate={curDate} events={filteredEvents} today={todayStr} onEventClick={setModalEv} onDayClick={goDay} />}
+            {view === "day" && <DayView currentDate={curDate} events={filteredEvents} today={todayStr} onEventClick={setModalEv} />}
+          </>
+        )}
+      </main>
 
-          <div>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">หมวดหมู่</p>
-            <div className="flex justify-between mb-1">
-              <button onClick={()=>setCatFilter(new Set(Object.keys(CATEGORIES)))} className="text-[10px] text-blue-500 font-bold hover:underline">เลือกทั้งหมด</button>
-              <button onClick={()=>setCatFilter(new Set())} className="text-[10px] text-slate-400 font-bold hover:underline">ล้าง</button>
-            </div>
-            <div className="space-y-1">
-              {Object.entries(CATEGORIES).map(([k,v])=>{
-                const on=catFilter.has(k);
-                return (
-                  <label key={k} className="flex items-center gap-2 cursor-pointer select-none group">
-                    <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all shrink-0 ${on?"border-transparent":"border-slate-300 bg-white"}`}
-                      style={on?{background:v.color}:{}}
-                      onClick={()=>{const s=new Set(catFilter);on?s.delete(k):s.add(k);setCatFilter(s);}}>
-                      {on&&<span className="text-white text-[9px] font-black">✓</span>}
-                    </div>
-                    <span className="text-xs font-medium text-slate-600 group-hover:text-slate-800 truncate">{v.label}</span>
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-        </aside>
-
-        {/* Main calendar */}
-        <main className="flex-1 overflow-y-auto bg-white flex flex-col">
-          {loading ? (
-            <div className="flex-1 flex items-center justify-center">
-              <p className="text-slate-400 animate-pulse text-sm">กำลังโหลด...</p>
-            </div>
-          ) : (
-            <div className="flex-1">
-              {view==="month" && <MonthView year={curDate.getFullYear()} month={curDate.getMonth()} events={filteredEvents} today={todayStr} onDayClick={d=>{setSelected(d);setCurDate(toDate(d));setView("day");}} onEventClick={ev=>setModalEv(ev)}/>}
-              {view==="week"  && <WeekView currentDate={curDate} events={filteredEvents} today={todayStr} onEventClick={ev=>setModalEv(ev)} onDayClick={d=>{setSelected(d);setCurDate(toDate(d));setView("day");}}/>}
-              {view==="day"   && <DayView currentDate={curDate} events={filteredEvents} today={todayStr} onEventClick={ev=>setModalEv(ev)}/>}
-              {view==="agenda"&& <AgendaView events={filteredEvents} onEventClick={ev=>setModalEv(ev)}/>}
-            </div>
-          )}
-        </main>
-      </div>
-
-      {modalEv && <ReadOnlyModal event={modalEv} onClose={()=>setModalEv(null)} />}
+      {modalEv && <EventModal ev={modalEv} onClose={() => setModalEv(null)} />}
     </div>
   );
 }
