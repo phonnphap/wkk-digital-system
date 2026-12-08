@@ -234,7 +234,7 @@ export default function GuardPage() {
   <div className="space-y-5">
     <button onClick={reset} className="rounded-2xl bg-white px-6 py-4 text-2xl font-black text-slate-700 shadow">← กลับ</button>
     <h2 className="text-3xl font-black">👩‍🏫 ติดต่อครูประจำชั้น</h2>
-    <TeacherFinder big guardKey={gKey()} />
+    <TeacherFinder big guardKey={gKey()} cameraFacing="environment" />
   </div>
 )}
         {(mode === "id" || mode === "face") && (

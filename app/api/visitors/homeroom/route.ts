@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js"; // TODO: ใช้ client เดียวกับ route อื่นของคุณ
-import { loadClassrooms } from "@/lib/homeroom";
+import { loadClassrooms, gradeRank } from "@/lib/homeroom";
 
 export async function GET(req: NextRequest) {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
@@ -14,12 +14,13 @@ export async function GET(req: NextRequest) {
       list.push({
         id: c.id,
         name: c.name,
-        teachers: c.teachers.map(t => ({ name: t.name, phone: isGuard ? t.phone : null })),
+        teachers: c.teachers.map(t => ({ id: t.id, name: t.name, phone: isGuard ? t.phone : null })),
       });
       map.set(c.grade, list);
     }
-    const grades = [...map].map(([grade, classrooms]) => ({ grade, classrooms }))
-      .sort((a, b) => a.grade.localeCompare(b.grade, "th", { numeric: true }));
+    const grades = [...map]
+      .map(([grade, classrooms]) => ({ grade, classrooms }))
+      .sort((a, b) => gradeRank(a.grade) - gradeRank(b.grade));
     return NextResponse.json({ grades });
   } catch (e: any) {
     console.error("homeroom:", e);
