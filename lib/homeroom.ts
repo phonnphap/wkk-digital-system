@@ -14,16 +14,6 @@ export function gradeRank(g: string) {
 }
 const cmpTh = (a: string, b: string) => a.localeCompare(b, "th", { numeric: true });
 
-// หาปีการศึกษาปัจจุบัน: 1) env  2) academic_years.is_current  3) ไม่รู้ -> ไม่กรองปี
-async function currentYearId(sb: SupabaseClient): Promise<string | null> {
-  if (process.env.CURRENT_ACADEMIC_YEAR_ID) return process.env.CURRENT_ACADEMIC_YEAR_ID;
-  try {
-    const { data, error } = await sb.from("academic_years").select("id").eq("is_current", true).limit(1).maybeSingle();
-    if (!error && data?.id) return data.id as string;
-  } catch { /* ไม่มีตาราง/คอลัมน์นี้ ก็ข้าม */ }
-  return null;
-}
-
 export async function loadClassrooms(sb: SupabaseClient, opts: { id?: string } = {}): Promise<HRClassroom[]> {
   const cols = "id, room_name, room_number, grade_group, homeroom_teacher_id, homeroom_teacher_2_id, academic_year_id, created_at";
 
@@ -32,27 +22,22 @@ export async function loadClassrooms(sb: SupabaseClient, opts: { id?: string } =
     const { data, error } = await sb.from("classrooms").select(cols).eq("id", opts.id);
     if (error) throw error;
     rows = data ?? [];
-  } else {
-    const yearId = await currentYearId(sb);
-    const fetchRows = async (withYear: boolean) => {
-      let q = sb.from("classrooms").select(cols).order("created_at", { ascending: false }).limit(3000);
-      if (withYear && yearId) q = q.eq("academic_year_id", yearId);
-      const { data, error } = await q;
-      if (error) throw error;
-      return data ?? [];
-    };
-    rows = await fetchRows(true);
-    if (yearId && rows.length === 0) rows = await fetchRows(false);
+    } else {
+    const { data, error } = await sb
+      .from("classrooms")
+      .select(cols)
+      .order("created_at", { ascending: false }) // ใหม่สุดมาก่อน = เทอม 2 มาก่อนเทอม 1
+      .limit(3000);
+    if (error) throw error;
 
-    // ถ้าชื่อห้องซ้ำกัน (หลายปี) เลือกอันที่มีครูประจำชั้นก่อน แล้วค่อยเอาอันใหม่สุด
-    const best = new Map<string, { r: any; score: number }>();
-    for (const r of rows) {
+    // ตัดซ้ำตามชื่อห้อง: เจอชื่อแรกสุด (ใหม่สุด) ก็ใช้อันนั้น
+    // ห้องที่มีแค่เทอม 1 จะถูกเก็บไว้ ห้องที่มีทั้งสองเทอมจะใช้ของเทอม 2
+    const seen = new Map<string, any>();
+    for (const r of data ?? []) {
       const key = String(r.room_name ?? `#${r.id}`).trim();
-      const score = (r.homeroom_teacher_id ? 1 : 0) + (r.homeroom_teacher_2_id ? 1 : 0);
-      const cur = best.get(key);
-      if (!cur || score > cur.score) best.set(key, { r, score });
+      if (!seen.has(key)) seen.set(key, r);
     }
-    rows = [...best.values()].map(v => v.r);
+    rows = [...seen.values()];
   }
 
   const ids = [...new Set(rows.flatMap(r => [r.homeroom_teacher_id, r.homeroom_teacher_2_id]).filter(Boolean))] as string[];
