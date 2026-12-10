@@ -4065,6 +4065,7 @@ async function syncSubjectSection({
         join_code: joinCode, is_active: true, created_by: createdBy, semester,
       }]).select("id").single();
       if (error) { console.error("[syncSubjectSection] insert error:", error); throw error; }
+            await clearViewerAccess(inserted.id, initial);
       if (!yearly && semester === 2) {
         carriedOver = await linkPreviousSemester({ sectionId: inserted.id, subjectId, classroomId, newTeacherIds: wantedTeachers });
       }
@@ -4106,22 +4107,41 @@ async function syncSubjectSection({
         }
         carriedOver = arrived.length > 0;
       }
+            await clearViewerAccess(existing.id, termTeachers);
       return { carriedOver };
     }
 
-    // แบบเดิม: เพิ่มครูที่ขาดเท่านั้น (ไม่ถอดใคร)
+        // ★ เพิ่มครูที่ขาด — ถ้าช่องเต็ม ให้ถอดครูที่ไม่มีคาบวิชานี้ในห้องนี้แล้วออกก่อน
+    //   และครูของคาบที่เพิ่งบันทึก (นิสิต + ครูพี่เลี้ยง) ได้ช่องก่อนเสมอ
     const missing = wantedTeachers.filter(t => !currentTeachers.includes(t));
     const patch: any = {};
     if (!existing.is_active) patch.is_active = true;
     if (missing.length > 0) {
-      if (!existing.teacher_id) patch.teacher_id = missing[0];
-      else if (!existing.co_teacher_id) patch.co_teacher_id = missing.find(m => m !== existing.teacher_id) ?? missing[0];
-      else console.warn("[syncSubjectSection] มีครูเกิน 2 คน", { subjectId, classroomId }, missing);
+      let next = [...currentTeachers, ...missing];
+      if (next.length > 2) {
+        const { data: te } = await supabase.from("timetable_entries")
+          .select("teacher_id, teacher_id_2").eq("classroom_id", classroomId).eq("subject_id", subjectId);
+        const active = new Set((te ?? []).flatMap((e: any) => [e.teacher_id, e.teacher_id_2]).filter(Boolean));
+        next = next.filter(t => wantedTeachers.includes(t) || active.has(t));
+        if (next.length > 2) {
+          next = [...next.filter(t => wantedTeachers.includes(t)), ...next.filter(t => !wantedTeachers.includes(t))];
+          const dropped = next.slice(2);
+          console.warn("[syncSubjectSection] ครูเกิน 2 คน ย้ายเป็นผู้ดูอย่างเดียว:", { subjectId, classroomId }, dropped);
+          await (supabase.from("section_teacher_access") as any).upsert(
+            dropped.map(tid => ({ section_id: existing.id, teacher_id: tid, access_level: "viewer" })),
+            { onConflict: "section_id,teacher_id" }
+          );
+        }
+        next = next.slice(0, 2);
+      }
+      if (next[0] !== existing.teacher_id) patch.teacher_id = next[0];
+      if ((next[1] ?? null) !== (existing.co_teacher_id ?? null)) patch.co_teacher_id = next[1] ?? null;
     }
     if (Object.keys(patch).length > 0) {
       const { error } = await (supabase.from("subject_sections") as any).update(patch).eq("id", existing.id);
       if (error) console.error("[syncSubjectSection] update error:", error);
     }
+    await clearViewerAccess(existing.id, wantedTeachers);
     if (!yearly && semester === 2 && !existing.previous_section_id) {
       carriedOver = await linkPreviousSemester({ sectionId: existing.id, subjectId, classroomId, newTeacherIds: wantedTeachers });
     }
