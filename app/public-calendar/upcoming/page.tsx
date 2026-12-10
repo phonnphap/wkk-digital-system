@@ -634,11 +634,3 @@ export default function PublicCalendarPage() {
     </div>
   );
 }
-
-/**
- * ⚠️ ต้องตั้ง RLS ใน Supabase (ถ้ายังไม่ได้ทำ):
- *
- * create policy "public read approved public events"
- * on calendar_events for select to anon
- * using (status = 'approved' and is_public = true);
- */

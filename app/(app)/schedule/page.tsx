@@ -2363,6 +2363,677 @@ function makeupTimeLabel(s: MakeupSession, slot: TimeSlot) {
   return s.startTime ? `${s.startTime}–${s.endTime}` : `${formatTime(slot.start_time)}–${formatTime(slot.end_time)}`;
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// แพตช์: แสดง/ไม่แสดง "เวลาวันชด" และ "เวลาวันจริง"
+
+// ═════════════════════════ ส่วน A ═════════════════════════
+type MakeupTimeDisplay = { showMakeup: boolean; showReal: boolean };
+
+// คืนบรรทัดเวลาที่จะแสดง
+//  - เวลาวันชด  = เวลาที่ตั้งไว้ตอนเพิ่มวันชด (ถ้าไม่ตั้ง ใช้เวลาปกติของคาบ)
+//  - เวลาวันจริง = เวลาปกติของคาบนั้นในตารางวันที่ถูกชดเชย
+//  ถ้าเปิดทั้งสองแต่เวลาเท่ากัน จะแสดงบรรทัดเดียว
+// ★ เวลาวันชดของระดับมัธยม (ม.1–ม.6) — แก้ตรงนี้ที่เดียวถ้าต้องการเปลี่ยน
+const MAKEUP_SECONDARY_TIME = { start: "07:40", end: "08:30" };
+function isSecondaryRoomForMakeup(room?: { room_name?: string } | null): boolean {
+  return !!room && getClassroomGradeLabel(room).startsWith("ม.");
+}
+
+function makeupTimeLines(
+  s: MakeupSession, slot: TimeSlot, d: MakeupTimeDisplay, room?: Classroom | null
+): { label: string; text: string }[] {
+  const real = `${formatTime(slot.start_time)}–${formatTime(slot.end_time)}`;
+  let makeup = real;
+  if (s.startTime && s.endTime) {
+    makeup = isSecondaryRoomForMakeup(room)
+      ? `${MAKEUP_SECONDARY_TIME.start}–${MAKEUP_SECONDARY_TIME.end}`
+      : `${s.startTime}–${s.endTime}`;
+  }
+  if (d.showMakeup && d.showReal && makeup === real) return [{ label: "เวลา", text: real }];
+  const out: { label: string; text: string }[] = [];
+  if (d.showMakeup) out.push({ label: "เวลาวันชด", text: makeup });
+  if (d.showReal) out.push({ label: "เวลาวันจริง", text: real });
+  return out;
+}
+
+
+// ═════════════════════════ ส่วน B ═════════════════════════
+type MakeupPrintOptions = {
+  orientation: "portrait" | "landscape"; columns: 1 | 2;
+  showMakeupTime: boolean; showRealTime: boolean;
+};
+
+// ── เลือกขอบเขต + รูปแบบการพิมพ์ ───────────────────────────────────────────────
+function MakeupPrintModal({ rooms, sessions, onClose, onPrint }: {
+  rooms: Classroom[]; sessions: MakeupSession[]; onClose: () => void;
+  onPrint: (rooms: Classroom[], sessions: MakeupSession[], opts: MakeupPrintOptions) => void;
+}) {
+  const [scope, setScope] = useState<"room" | "grade" | "level" | "school">("grade");
+  const [roomId, setRoomId] = useState(rooms[0]?.id ?? "");
+
+  const gradeLabels = [...new Set(rooms.map(r => getClassroomGradeLabel(r)).filter(Boolean))]
+    .sort((a, b) => {
+      const ia = ALL_GRADE_LABELS.indexOf(a), ib = ALL_GRADE_LABELS.indexOf(b);
+      return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+    });
+  const [gradeLabel, setGradeLabel] = useState(gradeLabels[0] ?? "");
+
+  const levels = ([...new Set(rooms.map(r => r.grade_group).filter(Boolean))] as string[])
+    .sort((a, b) => gradeGroupSortKey(a) - gradeGroupSortKey(b));
+  const [level, setLevel] = useState(levels[0] ?? "");
+
+  const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
+  const [columns, setColumns] = useState<1 | 2>(1);
+  const [showMakeupTime, setShowMakeupTime] = useState(true);
+  const [showRealTime, setShowRealTime] = useState(true);
+
+  const sortedSessions = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+  const [selIds, setSelIds] = useState<string[]>(sortedSessions.map(s => s.id));
+  const toggle = (id: string) => setSelIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+
+  const chosenRooms =
+    scope === "room" ? rooms.filter(r => r.id === roomId)
+    : scope === "grade" ? rooms.filter(r => getClassroomGradeLabel(r) === gradeLabel)
+    : scope === "level" ? rooms.filter(r => r.grade_group === level)
+    : rooms;
+  const chosenSessions = sortedSessions.filter(s => selIds.includes(s.id));
+
+  const inp = "w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-3 py-2.5 text-slate-800 text-sm font-bold focus:border-teal-400 focus:outline-none";
+  const pill = (active: boolean) =>
+    `flex-1 py-2.5 rounded-xl text-xs font-black border-2 ${active ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
+      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="bg-slate-800 px-6 py-4">
+          <h3 className="text-lg font-black text-white">🖨️ พิมพ์ตารางสอนชดเชย</h3>
+          <p className="text-sm text-white/70">1 ห้อง = 1 หน้า A4 · ย่ออัตโนมัติให้พอดีหน้า · ไม่มีแถบเมนู</p>
+        </div>
+        <div className="p-5 space-y-4 overflow-y-auto">
+          <div>
+            <label className="block text-xs font-black text-slate-500 uppercase mb-1.5">ขอบเขตการพิมพ์</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => setScope("room")} className={pill(scope === "room")}>🚪 ทีละห้อง</button>
+              <button onClick={() => setScope("grade")} className={pill(scope === "grade")}>🏷️ ทีละชั้น (เช่น ป.1)</button>
+              <button onClick={() => setScope("level")} className={pill(scope === "level")}>📚 ทีละระดับ</button>
+              <button onClick={() => setScope("school")} className={pill(scope === "school")}>🏫 ทั้งโรงเรียน</button>
+            </div>
+          </div>
+
+          {scope === "room" && (
+            <select value={roomId} onChange={e => setRoomId(e.target.value)} className={inp}>
+              {rooms.map(r => <option key={r.id} value={r.id}>{r.grade_group} {r.room_name}</option>)}
+            </select>
+          )}
+          {scope === "grade" && (
+            <select value={gradeLabel} onChange={e => setGradeLabel(e.target.value)} className={inp}>
+              {gradeLabels.map(g => <option key={g} value={g}>{g} ทุกห้อง ({rooms.filter(r => getClassroomGradeLabel(r) === g).length} ห้อง)</option>)}
+            </select>
+          )}
+          {scope === "level" && (
+            <select value={level} onChange={e => setLevel(e.target.value)} className={inp}>
+              {levels.map(g => <option key={g} value={g}>{g} ({rooms.filter(r => r.grade_group === g).length} ห้อง)</option>)}
+            </select>
+          )}
+
+          <div>
+            <label className="block text-xs font-black text-slate-500 uppercase mb-1.5">ทิศทางกระดาษ</label>
+            <div className="flex gap-2">
+              <button onClick={() => setOrientation("portrait")} className={pill(orientation === "portrait")}>📄 แนวตั้ง</button>
+              <button onClick={() => setOrientation("landscape")} className={pill(orientation === "landscape")}>🖼️ แนวนอน</button>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-black text-slate-500 uppercase mb-1.5">จำนวนคอลัมน์</label>
+            <div className="flex gap-2">
+              <button onClick={() => setColumns(1)} className={pill(columns === 1)}>▮ 1 คอลัมน์</button>
+              <button onClick={() => setColumns(2)} className={pill(columns === 2)}>▮▮ 2 คอลัมน์ (แบ่งครึ่ง)</button>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1">💡 คาบเยอะ แนะนำ “แนวนอน + 2 คอลัมน์” หรือ “แนวตั้ง + 2 คอลัมน์”</p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-black text-slate-500 uppercase mb-1.5">เวลาที่แสดงในตาราง</label>
+            <div className="flex gap-2">
+              <button onClick={() => setShowMakeupTime(v => !v)} className={pill(showMakeupTime)}>
+                {showMakeupTime ? "✅" : "⬜"} เวลาวันชด
+              </button>
+              <button onClick={() => setShowRealTime(v => !v)} className={pill(showRealTime)}>
+                {showRealTime ? "✅" : "⬜"} เวลาวันจริง
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1">เวลาวันชด = เวลาที่สอนชดเชยจริง · เวลาวันจริง = เวลาปกติของคาบนั้นในวันที่ถูกชดเชย (ปิดทั้งคู่ = ไม่แสดงเวลา)</p>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-xs font-black text-slate-500 uppercase">วันที่จะพิมพ์ ({chosenSessions.length}/{sortedSessions.length})</label>
+              <button onClick={() => setSelIds(selIds.length === sortedSessions.length ? [] : sortedSessions.map(s => s.id))}
+                className="text-xs font-black text-teal-600">เลือกทั้งหมด/ยกเลิก</button>
+            </div>
+            <div className="border-2 border-slate-200 rounded-xl divide-y divide-slate-100 max-h-44 overflow-y-auto">
+              {sortedSessions.map(s => (
+                <label key={s.id} className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-slate-50">
+                  <input type="checkbox" checked={selIds.includes(s.id)} onChange={() => toggle(s.id)} />
+                  <span className="text-xs font-bold text-slate-700">
+                    {thaiDateShort(s.date)} · {s.periods === "all" ? "ทั้งวัน" : s.periods.join(", ")}
+                    <span className="text-slate-400"> (แทน{s.replacesDate ? thaiDateShort(s.replacesDate) : `วัน${DAYS[s.sourceDay - 1]}`})</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+            <p className="text-[11px] font-bold text-amber-700">
+              จะพิมพ์ {chosenRooms.length} ห้อง (ห้องที่ไม่มีคาบชดเชยจะถูกข้าม) · ในหน้าต่างพิมพ์ของเบราว์เซอร์ กด “More settings” แล้วปิด “Headers and footers” เพื่อไม่ให้มี URL/เลขหน้าติดมา
+            </p>
+          </div>
+        </div>
+        <div className="px-5 pb-5 pt-3 border-t border-slate-100 flex gap-2">
+          <button onClick={onClose} className="flex-1 py-2.5 rounded-xl border-2 border-slate-200 text-slate-600 font-black text-sm">ยกเลิก</button>
+          <button disabled={chosenRooms.length === 0 || chosenSessions.length === 0}
+            onClick={() => onPrint(chosenRooms, chosenSessions, { orientation, columns, showMakeupTime, showRealTime })}
+            className="flex-[2] py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-sm disabled:opacity-50">🖨️ พิมพ์</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── ตารางภายในหน้าพิมพ์ ───────────────────────────────────────────────────────
+type PrintRow = { s: MakeupSession; cells: { slot: TimeSlot; entry?: TimetableEntry }[] };
+
+function MakeupPrintTable({ rows, compact, fs, disp, room, subjectOf, teacherOf }: {
+  rows: PrintRow[]; compact: boolean; fs: number; disp: MakeupTimeDisplay; room: Classroom;
+  subjectOf: (e: TimetableEntry) => any; teacherOf: (id?: string | null) => any;
+}) {
+  const bd = "1px solid #475569";
+  const th: React.CSSProperties = { border: bd, padding: "3px 5px", background: "#e2e8f0", fontWeight: 800, textAlign: "center" };
+  const td: React.CSSProperties = { border: bd, padding: "3px 5px", verticalAlign: "middle" };
+  const small: React.CSSProperties = { fontSize: fs - 2.5, color: "#64748b", fontWeight: 600 };
+  const showTime = disp.showMakeup || disp.showReal;
+
+  const TimeLines = ({ s, slot }: { s: MakeupSession; slot: TimeSlot }) => (
+    <>
+      {makeupTimeLines(s, slot, disp, room).map(l => (
+        <div key={l.label} style={{ whiteSpace: "nowrap" }}>
+          <span style={small}>{l.label} </span>{l.text}
+        </div>
+      ))}
+    </>
+  );
+
+  return (
+    <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "auto" }}>
+      <thead>
+        {compact ? (
+          <tr><th style={th}>วันที่สอนชดเชย / สอนแทน</th><th style={th}>{showTime ? "คาบ · เวลา" : "คาบ"}</th><th style={th}>รายวิชา / ครู</th></tr>
+        ) : (
+          <tr>
+            <th style={th}>วันที่สอนชดเชย</th><th style={th}>สอนแทนวัน</th><th style={th}>คาบ</th>
+            {showTime && <th style={th}>เวลา</th>}
+            <th style={th}>รายวิชา</th><th style={th}>ครูผู้สอน</th>
+          </tr>
+        )}
+      </thead>
+      <tbody>
+        {rows.map(({ s, cells }) => cells.map(({ slot, entry }, ci) => {
+          const e = entry!;
+          const subj = subjectOf(e);
+          const t1 = teacherOf(e.teacher_id) ?? (e as any).teacher;
+          const t2 = teacherOf(e.teacher_id_2) ?? (e as any).teacher2;
+          const teacherText = `${displayName(t1)}${t2 ? ` / ${displayName(t2)}` : ""}`;
+          const replaced = s.replacesDate ? thaiDate(s.replacesDate) : `วัน${DAYS[s.sourceDay - 1]}`;
+          const key = `${s.id}-${slot.id}`;
+          if (compact) {
+            return (
+              <tr key={key}>
+                {ci === 0 && (
+                  <td style={{ ...td, textAlign: "center", background: "#f1f5f9" }} rowSpan={cells.length}>
+                    <div style={{ fontWeight: 800 }}>{thaiDate(s.date)}</div>
+                    <div style={small}>แทน{replaced}</div>
+                    <div style={small}>(ใช้ตารางวัน{DAYS[s.sourceDay - 1]})</div>
+                  </td>
+                )}
+                <td style={{ ...td, textAlign: "center", whiteSpace: "nowrap" }}>
+                  <div style={{ fontWeight: 800 }}>{slot.slot_label}</div>
+                  <div style={small}>ของวัน{DAYS[s.sourceDay - 1]}</div>
+                  <TimeLines s={s} slot={slot} />
+                </td>
+                <td style={td}>
+                  <div style={{ fontWeight: 700 }}>{subj?.name_th ?? "—"}{subj?.subject_code && <span style={{ fontWeight: 400, color: "#64748b" }}> ({subj.subject_code})</span>}</div>
+                  <div style={{ ...small, color: "#334155" }}>{teacherText}</div>
+                </td>
+              </tr>
+            );
+          }
+          return (
+            <tr key={key}>
+              {ci === 0 && (
+                <td style={{ ...td, textAlign: "center", fontWeight: 800, background: "#f1f5f9" }} rowSpan={cells.length}>{thaiDate(s.date)}</td>
+              )}
+              {ci === 0 && (
+                <td style={{ ...td, textAlign: "center", background: "#f8fafc" }} rowSpan={cells.length}>
+                  <div style={{ fontWeight: 700 }}>{replaced}</div>
+                  <div style={small}>(ใช้ตารางวัน{DAYS[s.sourceDay - 1]})</div>
+                </td>
+              )}
+              <td style={{ ...td, textAlign: "center", fontWeight: 800 }}>
+                {slot.slot_label}
+                <div style={small}>ของวัน{DAYS[s.sourceDay - 1]}</div>
+              </td>
+              {showTime && (
+                <td style={{ ...td, textAlign: "center" }}><TimeLines s={s} slot={slot} /></td>
+              )}
+              <td style={{ ...td, fontWeight: 700 }}>{subj?.name_th ?? "—"}{subj?.subject_code && <span style={{ fontWeight: 400, color: "#64748b" }}> ({subj.subject_code})</span>}</td>
+              <td style={td}>{teacherText}</td>
+            </tr>
+          );
+        }))}
+      </tbody>
+    </table>
+  );
+}
+
+// ── 1 หน้ากระดาษ: ย่อเนื้อหาให้พอดีหน้าอัตโนมัติ ──
+function MakeupFitPage({ wMm, hMm, isLast, children }: { wMm: number; hMm: number; isLast: boolean; children: React.ReactNode }) {
+  const outer = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const fit = () => {
+      const o = outer.current, i = inner.current;
+      if (!o || !i) return;
+      let z = 1;
+      (i.style as any).zoom = "1";
+      while (z > 0.3 && i.getBoundingClientRect().height > o.clientHeight) {
+        z = Math.round((z - 0.02) * 100) / 100;
+        (i.style as any).zoom = String(z);
+      }
+    };
+    fit();
+    const fonts = (document as any).fonts;
+    if (fonts?.ready) fonts.ready.then(fit);
+  }, []);
+  return (
+    <div ref={outer} style={{
+      width: `${wMm}mm`, height: `${hMm}mm`, overflow: "hidden", boxSizing: "border-box",
+      breakAfter: isLast ? "auto" : "page", pageBreakAfter: isLast ? "auto" : "always",
+    }}>
+      <div ref={inner}>{children}</div>
+    </div>
+  );
+}
+
+// ── หน้าพิมพ์ ──────────────────────────────────────────────────────────────────
+function MakeupPrintSheets({ rooms, sessions, entries, timeSlots, subjects, teachers, opts, onDone }: {
+  rooms: Classroom[]; sessions: MakeupSession[]; entries: TimetableEntry[]; timeSlots: TimeSlot[];
+  subjects: Subject[]; teachers: Teacher[]; opts: MakeupPrintOptions; onDone: () => void;
+}) {
+  const landscape = opts.orientation === "landscape";
+  const wMm = landscape ? 273 : 186;
+  const hMm = landscape ? 180 : 270;
+  const disp: MakeupTimeDisplay = { showMakeup: opts.showMakeupTime, showReal: opts.showRealTime };
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const start = () => { timer = setTimeout(() => window.print(), 800); };
+    const fonts = (document as any).fonts;
+    if (fonts?.ready) fonts.ready.then(start); else start();
+    const after = () => onDone();
+    window.addEventListener("afterprint", after);
+    return () => { clearTimeout(timer); window.removeEventListener("afterprint", after); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+  const pages = rooms.map(room => {
+    const rows: PrintRow[] = sorted
+      .map(s => ({ s, cells: getRoomSessionCells(room, s, entries, timeSlots).filter(c => c.entry) }))
+      .filter(r => r.cells.length > 0);
+    return { room, rows, n: rows.reduce((a, r) => a + r.cells.length, 0) };
+  }).filter(p => p.n > 0)
+    .sort((a, b) => {
+      const ga = gradeGroupSortKey(a.room.grade_group), gb = gradeGroupSortKey(b.room.grade_group);
+      if (ga !== gb) return ga - gb;
+      return (a.room.grade_group ?? "").localeCompare(b.room.grade_group ?? "", "th", { numeric: true })
+        || (a.room.room_name ?? "").localeCompare(b.room.room_name ?? "", "th", { numeric: true });
+    });
+
+  const subjectOf = (e: TimetableEntry) => subjects.find(s => s.id === e.subject_id) ?? (e as any).subject;
+  const teacherOf = (id?: string | null) => id ? (teachers.find(t => t.id === id) ?? null) : null;
+
+  function splitRows(rows: PrintRow[], n: number): [PrintRow[], PrintRow[]] {
+    const left: PrintRow[] = []; let acc = 0; let i = 0;
+    for (; i < rows.length; i++) {
+      const c = rows[i].cells.length;
+      if (left.length > 0 && acc + c / 2 > n / 2) break;
+      left.push(rows[i]); acc += c;
+    }
+    return [left, rows.slice(i)];
+  }
+
+  const fs = 13;
+  return createPortal(
+    <div className="makeup-print-root">
+      <style>{`
+        .makeup-print-root { position: absolute; left: -99999px; top: 0; background: #fff; color: #0f172a; font-size: ${fs}px; line-height: 1.3; }
+        @media print {
+          @page { size: A4 ${opts.orientation}; margin: 12mm; }
+          body > *:not(.makeup-print-root) { display: none !important; }
+          .makeup-print-root { position: static !important; left: auto !important; }
+          .makeup-print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        }
+      `}</style>
+      {pages.length === 0 && <p style={{ padding: 20 }}>ไม่มีคาบชดเชยที่จะพิมพ์</p>}
+      {pages.map(({ room, rows, n }, idx) => {
+        const [colA, colB] = opts.columns === 2 ? splitRows(rows, n) : [rows, []];
+        return (
+          <MakeupFitPage key={room.id} wMm={wMm} hMm={hMm} isLast={idx === pages.length - 1}>
+            <div style={{ textAlign: "center", marginBottom: 8 }}>
+              <div style={{ fontSize: fs + 4, fontWeight: 900 }}>ตารางสอนชดเชย · โรงเรียนวัดเขียนเขต</div>
+              <div style={{ fontSize: fs + 6, fontWeight: 900, marginTop: 4, border: "2px solid #0f172a", borderRadius: 8, display: "inline-block", padding: "1px 18px" }}>
+                ห้อง {room.grade_group} {room.room_name}
+              </div>
+              <div style={{ fontSize: fs - 1.5, color: "#475569", marginTop: 4 }}>{MAKEUP_HOLIDAY_NOTE}</div>
+            </div>
+            {opts.columns === 2 ? (
+              <div style={{ display: "flex", gap: "5mm", alignItems: "flex-start" }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <MakeupPrintTable rows={colA} compact fs={fs} disp={disp} room={room} subjectOf={subjectOf} teacherOf={teacherOf} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  {colB.length > 0 && <MakeupPrintTable rows={colB} compact fs={fs} disp={disp} room={room} subjectOf={subjectOf} teacherOf={teacherOf} />}
+                </div>
+              </div>
+            ) : (
+              <MakeupPrintTable rows={rows} compact={false} fs={fs} disp={disp} room={room} subjectOf={subjectOf} teacherOf={teacherOf} />
+            )}
+          </MakeupFitPage>
+        );
+      })}
+    </div>,
+    document.body
+  );
+}
+
+function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teachers, isAdmin }: {
+  classrooms: Classroom[]; entries: TimetableEntry[]; timeSlots: TimeSlot[]; subjects: Subject[]; teachers: Teacher[];
+  isAdmin: boolean;
+}) {
+  const [mode, setMode] = useState<"school" | "room" | "teacher">("school");
+  const [sessions, setSessions] = useState<MakeupSession[]>(DEFAULT_MAKEUP_SESSIONS);
+  const [usingDefaults, setUsingDefaults] = useState(true);
+  const [sessionId, setSessionId] = useState(DEFAULT_MAKEUP_SESSIONS[0].id);
+  const [roomId, setRoomId] = useState("");
+  const [teacherId, setTeacherId] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+  const [showPrint, setShowPrint] = useState(false);
+  const [printJob, setPrintJob] = useState<{ rooms: Classroom[]; sessions: MakeupSession[]; opts: MakeupPrintOptions } | null>(null);
+  // ★ ปุ่มเลือกเวลาที่แสดงบนหน้าจอ
+  const [timeDisp, setTimeDisp] = useState<MakeupTimeDisplay>({ showMakeup: true, showReal: true });
+
+  const loadSessions = useCallback(async () => {
+    const { data, error } = await (supabase.from("makeup_sessions") as any).select("*").order("date");
+    if (error) { console.warn("[makeup_sessions] โหลดไม่ได้ ใช้ค่าเริ่มต้น:", error.message); return; }
+    if (data && data.length > 0) {
+      const list = (data as any[]).map(rowToSession);
+      setSessions(list); setUsingDefaults(false);
+      setSessionId(prev => list.some(s => s.id === prev) ? prev : list[0].id);
+    } else {
+      setSessions(DEFAULT_MAKEUP_SESSIONS); setUsingDefaults(true);
+    }
+  }, []);
+  useEffect(() => { loadSessions(); }, [loadSessions]);
+
+  const roomIdSet = new Set(classrooms.map(r => r.id));
+  const scopedEntries = entries.filter(e => roomIdSet.has(e.classroom_id));
+
+  const sortedRooms = [...classrooms].sort((a, b) => {
+    const ga = gradeGroupSortKey(a.grade_group), gb = gradeGroupSortKey(b.grade_group);
+    if (ga !== gb) return ga - gb;
+    return (a.grade_group ?? "").localeCompare(b.grade_group ?? "", "th", { numeric: true })
+      || (a.room_name ?? "").localeCompare(b.room_name ?? "", "th", { numeric: true });
+  });
+  const sortedSessions = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
+
+  const session = sortedSessions.find(s => s.id === sessionId) ?? sortedSessions[0];
+  const room = classrooms.find(c => c.id === roomId) ?? sortedRooms[0];
+  const subjectOf = (e: TimetableEntry) => subjects.find(s => s.id === e.subject_id) ?? (e as any).subject;
+  const teacherOf = (id?: string | null) => id ? (teachers.find(t => t.id === id) ?? null) : null;
+
+  const uncovered = (() => {
+    const byDay = new Map<number, Set<string>>();
+    sessions.filter(s => s.periods !== "all").forEach(s => {
+      const set = byDay.get(s.sourceDay) ?? new Set<string>();
+      (s.periods as string[]).forEach(p => set.add(p));
+      byDay.set(s.sourceDay, set);
+    });
+    const out = new Set<string>();
+    byDay.forEach((covered, day) => {
+      if (sessions.some(s => s.periods === "all" && s.sourceDay === day)) return;
+      classrooms.forEach(r => getRoomSessionCells(r, { sourceDay: day, periods: "all" }, scopedEntries, timeSlots)
+        .forEach(({ slot, entry }) => { if (entry && !covered.has(slot.slot_label ?? "")) out.add(`${slot.slot_label} ของวัน${DAYS[day - 1]}`); }));
+    });
+    return [...out].sort();
+  })();
+
+  const sel = "bg-white border-2 border-slate-200 rounded-xl px-3 py-2 text-sm font-bold focus:outline-none focus:border-teal-400";
+  const timeBtn = (on: boolean) =>
+    `px-3 py-1.5 rounded-lg text-xs font-black border-2 ${on ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-500"}`;
+
+  function Cell({ s, slot, entry, rm }: { s: MakeupSession; slot: TimeSlot; entry?: TimetableEntry; rm?: Classroom }) {
+    if (!entry) return <div className="rounded-lg border border-dashed border-slate-200 px-2 py-2 text-[10px] text-slate-300 text-center min-h-[64px]">ว่าง</div>;
+    const idx = Math.max(0, subjects.findIndex(x => x.id === entry.subject_id));
+    const c = SUBJECT_COLORS[idx % SUBJECT_COLORS.length];
+    const t1 = teacherOf(entry.teacher_id) ?? (entry as any).teacher;
+    const t2 = teacherOf(entry.teacher_id_2) ?? (entry as any).teacher2;
+    return (
+      <div className={`rounded-lg border-2 px-2 py-1.5 min-h-[64px] ${c.bg} ${c.border} ${c.text}`}>
+        <p className="text-[9px] font-bold opacity-70">ชด{slot.slot_label} ของวัน{DAYS[s.sourceDay - 1]}</p>
+        {makeupTimeLines(s, slot, timeDisp, rm).map(l => (
+          <p key={l.label} className="text-[9px] font-bold opacity-70"><span className="opacity-70">{l.label}</span> {l.text}</p>
+        ))}
+        <p className="font-black text-[11px] leading-tight line-clamp-2">{(subjectOf(entry) as any)?.name_th ?? "—"}</p>
+        <p className="text-[10px] font-bold opacity-80 leading-tight">{displayName(t1)}{t2 ? ` + ${displayName(t2)}` : ""}</p>
+      </div>
+    );
+  }
+
+  function SessionHeader({ s }: { s: MakeupSession }) {
+    const dc = DAY_COLORS[s.sourceDay - 1];
+    return (
+      <div className={`${dc.header} rounded-t-2xl px-4 py-2.5`}>
+        <p className="font-black text-white text-sm">📆 สอนชดเชย {thaiDate(s.date)}</p>
+        <p className="text-white/90 text-xs">
+          {s.replacesDate ? `แทน${thaiDate(s.replacesDate)} · ` : ""}ใช้ตารางวัน{DAYS[s.sourceDay - 1]} ·{" "}
+          {s.periods === "all" ? "สอนทั้งวัน" : s.periods.join(", ")}
+          {timeDisp.showMakeup && s.startTime
+  ? ` · เวลาวันชด ${s.startTime}–${s.endTime} น. (ม.1–ม.6 ${MAKEUP_SECONDARY_TIME.start}–${MAKEUP_SECONDARY_TIME.end} น.)`
+  : ""}
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {showSettings && (
+        <MakeupSettingsModal sessions={sessions} usingDefaults={usingDefaults} onClose={() => setShowSettings(false)} onReload={loadSessions} />
+      )}
+      {showPrint && (
+        <MakeupPrintModal rooms={sortedRooms} sessions={sessions} onClose={() => setShowPrint(false)}
+          onPrint={(rs, ss, opts) => { setShowPrint(false); setPrintJob({ rooms: rs, sessions: ss, opts }); }} />
+      )}
+      {printJob && (
+        <MakeupPrintSheets rooms={printJob.rooms} sessions={printJob.sessions} entries={scopedEntries} timeSlots={timeSlots}
+          subjects={subjects} teachers={teachers} opts={printJob.opts} onDone={() => setPrintJob(null)} />
+      )}
+
+      <div className="flex items-start justify-between flex-wrap gap-3 print:hidden">
+        <div>
+          <h2 className="text-xl font-black text-slate-800">📆 ตารางสอนชดเชย</h2>
+          <p className="text-slate-400 text-sm">{MAKEUP_HOLIDAY_NOTE}</p>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          {isAdmin && (
+            <>
+              <button onClick={() => setShowSettings(true)}
+                className="px-3 py-2 rounded-xl border-2 border-teal-200 bg-teal-50 text-teal-700 font-black text-xs hover:bg-teal-100">⚙️ ตั้งค่าวันชดเชย</button>
+              <button onClick={() => setShowPrint(true)}
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-black text-xs">🖨️ พิมพ์ชดเชย (A4)</button>
+            </>
+          )}
+          <div className="flex bg-slate-100 rounded-xl p-1 gap-0.5">
+            {([["school", "🏫 ทั้งโรงเรียน"], ["room", "🚪 รายห้อง"], ["teacher", "👤 รายครู"]] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setMode(k)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-black ${mode === k ? "bg-white shadow text-slate-800" : "text-slate-500"}`}>{label}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ★ ปุ่มเลือกเวลาที่แสดง */}
+      <div className="flex items-center gap-2 flex-wrap print:hidden">
+        <span className="text-xs font-black text-slate-500">🕐 แสดงเวลา:</span>
+        <button onClick={() => setTimeDisp(d => ({ ...d, showMakeup: !d.showMakeup }))} className={timeBtn(timeDisp.showMakeup)}>
+          {timeDisp.showMakeup ? "✅" : "⬜"} เวลาวันชด
+        </button>
+        <button onClick={() => setTimeDisp(d => ({ ...d, showReal: !d.showReal }))} className={timeBtn(timeDisp.showReal)}>
+          {timeDisp.showReal ? "✅" : "⬜"} เวลาวันจริง
+        </button>
+        <span className="text-[11px] text-slate-400 font-bold">วันชด = เวลาที่สอนชดเชย · วันจริง = เวลาปกติของคาบนั้น</span>
+      </div>
+
+      {uncovered.length > 0 && (
+        <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl px-4 py-3 print:hidden">
+          <p className="text-amber-700 font-black text-sm">⚠️ ยังไม่มีวันชดเชยให้: {uncovered.join(", ")}</p>
+          <p className="text-amber-600 text-xs font-bold">ห้องที่มีคาบเหล่านี้จะไม่ถูกแสดงในตารางชดเชย — {isAdmin ? "กด “⚙️ ตั้งค่าวันชดเชย” เพื่อเพิ่มวัน" : "แจ้งแอดมินให้เพิ่มวันชดเชย"}</p>
+        </div>
+      )}
+
+      {/* ── ทั้งโรงเรียน ── */}
+      {mode === "school" && session && (
+        <>
+          <div className="flex gap-2 flex-wrap print:hidden">
+            {sortedSessions.map(s => (
+              <button key={s.id} onClick={() => setSessionId(s.id)}
+                className={`px-3 py-2 rounded-xl border-2 text-xs font-black ${session.id === s.id ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>
+                {new Date(s.date + "T00:00:00").getDate()} {TH_MONTHS[new Date(s.date + "T00:00:00").getMonth()]}
+                <span className="font-bold opacity-70"> · {s.periods === "all" ? "ทั้งวัน" : s.periods.join(",")}</span>
+              </button>
+            ))}
+          </div>
+          {(() => {
+            const rows = sortedRooms
+              .map(r => ({ room: r, cells: getRoomSessionCells(r, session, scopedEntries, timeSlots) }))
+              .filter(r => r.cells.some(c => c.entry));
+            const maxCols = Math.max(1, ...rows.map(r => r.cells.length));
+            return (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <SessionHeader s={session} />
+                <p className="px-4 py-2 text-xs text-slate-500 bg-slate-50 border-b border-slate-100">{session.note ? `${session.note} · ` : ""}{rows.length} ห้อง</p>
+                <div className="overflow-x-auto">
+                  <table className="border-collapse w-full" style={{ minWidth: `${120 + maxCols * 130}px` }}>
+                    <tbody>
+                      {rows.map(({ room: r, cells }) => (
+                        <tr key={r.id} className="border-b border-slate-100 align-top">
+                          <td className="px-2 py-2 w-28 bg-slate-50 border-r border-slate-200 sticky left-0">
+                            <p className="font-black text-xs text-slate-700">{r.room_name}</p>
+                            <p className="text-[10px] text-slate-400">{r.grade_group}</p>
+                          </td>
+                          {cells.map(({ slot, entry }) => (
+                            <td key={slot.id} className="p-1 border-r border-slate-100" style={{ minWidth: 130 }}>
+                              <Cell s={session} slot={slot} entry={entry} rm={r} />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                      {rows.length === 0 && (
+                        <tr><td className="text-center text-slate-400 py-10 text-sm font-bold">ไม่มีคาบที่ต้องสอนชดเชยในวันนี้</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
+        </>
+      )}
+
+      {/* ── รายห้อง ── */}
+      {mode === "room" && room && (
+        <>
+          <select value={room.id} onChange={e => setRoomId(e.target.value)} className={sel + " print:hidden"}>
+            {sortedRooms.map(r => <option key={r.id} value={r.id}>{r.grade_group} {r.room_name}</option>)}
+          </select>
+          <h3 className="font-black text-slate-700">{room.grade_group} {room.room_name}</h3>
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            {sortedSessions.map(s => {
+              const cells = getRoomSessionCells(room, s, scopedEntries, timeSlots);
+              if (!cells.some(c => c.entry)) return null;
+              return (
+                <div key={s.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <SessionHeader s={s} />
+                  <div className="p-3 grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {cells.map(({ slot, entry }) => <Cell key={slot.id} s={s} slot={slot} entry={entry} rm={room} />)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* ── รายครู ── */}
+      {mode === "teacher" && (
+        <>
+          <select value={teacherId} onChange={e => setTeacherId(e.target.value)} className={sel + " print:hidden min-w-[240px]"}>
+            <option value="">— เลือกครู —</option>
+            {[...teachers].sort((a, b) => displayName(a).localeCompare(displayName(b), "th")).map(t => <option key={t.id} value={t.id}>{displayName(t)}</option>)}
+          </select>
+          {!teacherId ? (
+            <div className="text-center py-12 text-slate-400 bg-white rounded-2xl border border-slate-200 text-sm font-bold">เลือกครูเพื่อดูตารางสอนชดเชย</div>
+          ) : (
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+              {sortedSessions.map(s => {
+                const items = sortedRooms.flatMap(r => getRoomSessionCells(r, s, scopedEntries, timeSlots)
+                  .filter(({ entry }) => entry && (entry.teacher_id === teacherId || entry.teacher_id_2 === teacherId))
+                  .map(({ slot, entry }) => ({ room: r, slot, entry: entry! })))
+                  .sort((a, b) => a.slot.start_time.localeCompare(b.slot.start_time));
+                return (
+                  <div key={s.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                    <SessionHeader s={s} />
+                    <div className="p-3 space-y-2">
+                      {items.length === 0 ? <p className="text-center text-slate-300 text-xs font-bold py-3">ไม่มีสอน</p> : items.map(({ room: r, slot, entry }) => (
+                        <div key={`${r.id}-${slot.id}`} className="flex items-center gap-3 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2">
+                          <div className="w-32 shrink-0">
+                            <p className="text-xs font-black text-slate-600">{slot.slot_label}</p>
+                            {makeupTimeLines(s, slot, timeDisp, r).map(l => (
+                              <p key={l.label} className="text-[10px] text-slate-400"><span className="opacity-70">{l.label}</span> {l.text}</p>
+                            ))}
+                          </div>
+                          <p className="flex-1 text-sm font-bold text-slate-800 truncate">{(subjectOf(entry) as any)?.name_th ?? "—"}</p>
+                          <span className="text-xs font-black text-teal-700 bg-teal-50 border border-teal-200 rounded-lg px-2 py-0.5 shrink-0">{r.room_name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+
+// ═════════════════════════ ส่วน C (ไม่บังคับ) ═════════════════════════
+// ใน MakeupSettingsModal เปลี่ยน label 2 ช่องเวลาให้สื่อความหมายชัดขึ้น:
+//   "เวลาเริ่ม (ไม่บังคับ — ใช้เมื่อเวลาไม่ตรงปกติ)"  →  "⏰ เวลาเริ่มสอนชดเชย (เว้นว่าง = ใช้เวลาปกติของคาบ)"
+//   "เวลาสิ้นสุด"                                      →  "⏰ เวลาสิ้นสุดสอนชดเชย"
+
 // คืนรายการ "คาบ + entry" ของห้องนี้ ที่ต้องสอนในวันชดเชยนั้น
 function getRoomSessionCells(room: Classroom, session: Pick<MakeupSession, "sourceDay" | "periods">, entries: TimetableEntry[], timeSlots: TimeSlot[]) {
   const startOf: Record<string, string> = {};
@@ -2513,7 +3184,7 @@ function MakeupSettingsModal({ sessions, usingDefaults, onClose, onReload }: {
                   <p className="text-xs text-slate-500 font-bold">
                     {s.replacesDate ? `ชดเชย${thaiDate(s.replacesDate)} · ` : ""}ใช้ตารางวัน{DAYS[s.sourceDay - 1]} ·{" "}
                     {s.periods === "all" ? "ทั้งวัน" : s.periods.join(", ")}
-                    {s.startTime ? ` · ${s.startTime}–${s.endTime} น.` : ""}
+                    {s.startTime ? ` · ${s.startTime}–${s.endTime} น. (ม.1–ม.6 ${MAKEUP_SECONDARY_TIME.start}–${MAKEUP_SECONDARY_TIME.end} น.)` : ""}
                   </p>
                   {s.note && <p className="text-[11px] text-slate-400">{s.note}</p>}
                 </div>
@@ -2528,584 +3199,6 @@ function MakeupSettingsModal({ sessions, usingDefaults, onClose, onReload }: {
           <button onClick={onClose} className="w-full py-2.5 rounded-xl border-2 border-slate-200 text-slate-600 font-black text-sm">ปิด</button>
         </div>
       </div>
-    </div>
-  );
-}
-
-// ── เลือกขอบเขตการพิมพ์ ────────────────────────────────────────────────────────
-
-type MakeupPrintOptions = { orientation: "portrait" | "landscape"; columns: 1 | 2 };
-
-// ── เลือกขอบเขต + รูปแบบการพิมพ์ ───────────────────────────────────────────────
-function MakeupPrintModal({ rooms, sessions, onClose, onPrint }: {
-  rooms: Classroom[]; sessions: MakeupSession[]; onClose: () => void;
-  onPrint: (rooms: Classroom[], sessions: MakeupSession[], opts: MakeupPrintOptions) => void;
-}) {
-  const [scope, setScope] = useState<"room" | "grade" | "level" | "school">("grade");
-  const [roomId, setRoomId] = useState(rooms[0]?.id ?? "");
-
-  // ชั้น เช่น ป.1 ม.2 (ดึงจากชื่อห้อง) เรียงตามลำดับชั้น
-  const gradeLabels = [...new Set(rooms.map(r => getClassroomGradeLabel(r)).filter(Boolean))]
-    .sort((a, b) => {
-      const ia = ALL_GRADE_LABELS.indexOf(a), ib = ALL_GRADE_LABELS.indexOf(b);
-      return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
-    });
-  const [gradeLabel, setGradeLabel] = useState(gradeLabels[0] ?? "");
-
-  // ระดับ เช่น อนุบาล / ประถม / มัธยมต้น (ดึงจาก grade_group)
-  const levels = ([...new Set(rooms.map(r => r.grade_group).filter(Boolean))] as string[])
-    .sort((a, b) => gradeGroupSortKey(a) - gradeGroupSortKey(b));
-  const [level, setLevel] = useState(levels[0] ?? "");
-
-  const [orientation, setOrientation] = useState<"portrait" | "landscape">("portrait");
-  const [columns, setColumns] = useState<1 | 2>(1);
-
-  const sortedSessions = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
-  const [selIds, setSelIds] = useState<string[]>(sortedSessions.map(s => s.id));
-  const toggle = (id: string) => setSelIds(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
-
-  const chosenRooms =
-    scope === "room" ? rooms.filter(r => r.id === roomId)
-    : scope === "grade" ? rooms.filter(r => getClassroomGradeLabel(r) === gradeLabel)
-    : scope === "level" ? rooms.filter(r => r.grade_group === level)
-    : rooms;
-  const chosenSessions = sortedSessions.filter(s => selIds.includes(s.id));
-
-  const inp = "w-full bg-slate-50 border-2 border-slate-200 rounded-xl px-3 py-2.5 text-slate-800 text-sm font-bold focus:border-teal-400 focus:outline-none";
-  const pill = (active: boolean) =>
-    `flex-1 py-2.5 rounded-xl text-xs font-black border-2 ${active ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`;
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
-        <div className="bg-slate-800 px-6 py-4">
-          <h3 className="text-lg font-black text-white">🖨️ พิมพ์ตารางสอนชดเชย</h3>
-          <p className="text-sm text-white/70">1 ห้อง = 1 หน้า A4 · ย่ออัตโนมัติให้พอดีหน้า · ไม่มีแถบเมนู</p>
-        </div>
-        <div className="p-5 space-y-4 overflow-y-auto">
-          <div>
-            <label className="block text-xs font-black text-slate-500 uppercase mb-1.5">ขอบเขตการพิมพ์</label>
-            <div className="grid grid-cols-2 gap-2">
-              <button onClick={() => setScope("room")} className={pill(scope === "room")}>🚪 ทีละห้อง</button>
-              <button onClick={() => setScope("grade")} className={pill(scope === "grade")}>🏷️ ทีละชั้น (เช่น ป.1)</button>
-              <button onClick={() => setScope("level")} className={pill(scope === "level")}>📚 ทีละระดับ</button>
-              <button onClick={() => setScope("school")} className={pill(scope === "school")}>🏫 ทั้งโรงเรียน</button>
-            </div>
-          </div>
-
-          {scope === "room" && (
-            <select value={roomId} onChange={e => setRoomId(e.target.value)} className={inp}>
-              {rooms.map(r => <option key={r.id} value={r.id}>{r.grade_group} {r.room_name}</option>)}
-            </select>
-          )}
-          {scope === "grade" && (
-            <select value={gradeLabel} onChange={e => setGradeLabel(e.target.value)} className={inp}>
-              {gradeLabels.map(g => <option key={g} value={g}>{g} ทุกห้อง ({rooms.filter(r => getClassroomGradeLabel(r) === g).length} ห้อง)</option>)}
-            </select>
-          )}
-          {scope === "level" && (
-            <select value={level} onChange={e => setLevel(e.target.value)} className={inp}>
-              {levels.map(g => <option key={g} value={g}>{g} ({rooms.filter(r => r.grade_group === g).length} ห้อง)</option>)}
-            </select>
-          )}
-
-          <div>
-            <label className="block text-xs font-black text-slate-500 uppercase mb-1.5">ทิศทางกระดาษ</label>
-            <div className="flex gap-2">
-              <button onClick={() => setOrientation("portrait")} className={pill(orientation === "portrait")}>📄 แนวตั้ง</button>
-              <button onClick={() => setOrientation("landscape")} className={pill(orientation === "landscape")}>🖼️ แนวนอน</button>
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-black text-slate-500 uppercase mb-1.5">จำนวนคอลัมน์</label>
-            <div className="flex gap-2">
-              <button onClick={() => setColumns(1)} className={pill(columns === 1)}>▮ 1 คอลัมน์</button>
-              <button onClick={() => setColumns(2)} className={pill(columns === 2)}>▮▮ 2 คอลัมน์ (แบ่งครึ่ง)</button>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-1">💡 คาบเยอะ แนะนำ “แนวนอน + 2 คอลัมน์” หรือ “แนวตั้ง + 2 คอลัมน์”</p>
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-black text-slate-500 uppercase">วันที่จะพิมพ์ ({chosenSessions.length}/{sortedSessions.length})</label>
-              <button onClick={() => setSelIds(selIds.length === sortedSessions.length ? [] : sortedSessions.map(s => s.id))}
-                className="text-xs font-black text-teal-600">เลือกทั้งหมด/ยกเลิก</button>
-            </div>
-            <div className="border-2 border-slate-200 rounded-xl divide-y divide-slate-100 max-h-44 overflow-y-auto">
-              {sortedSessions.map(s => (
-                <label key={s.id} className="flex items-center gap-2 px-3 py-2 cursor-pointer hover:bg-slate-50">
-                  <input type="checkbox" checked={selIds.includes(s.id)} onChange={() => toggle(s.id)} />
-                  <span className="text-xs font-bold text-slate-700">
-                    {thaiDateShort(s.date)} · {s.periods === "all" ? "ทั้งวัน" : s.periods.join(", ")}
-                    <span className="text-slate-400"> (แทน{s.replacesDate ? thaiDateShort(s.replacesDate) : `วัน${DAYS[s.sourceDay - 1]}`})</span>
-                  </span>
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div className="bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-            <p className="text-[11px] font-bold text-amber-700">
-              จะพิมพ์ {chosenRooms.length} ห้อง (ห้องที่ไม่มีคาบชดเชยจะถูกข้าม) · ในหน้าต่างพิมพ์ของเบราว์เซอร์ กด “More settings” แล้วปิด “Headers and footers” เพื่อไม่ให้มี URL/เลขหน้าติดมา
-            </p>
-          </div>
-        </div>
-        <div className="px-5 pb-5 pt-3 border-t border-slate-100 flex gap-2">
-          <button onClick={onClose} className="flex-1 py-2.5 rounded-xl border-2 border-slate-200 text-slate-600 font-black text-sm">ยกเลิก</button>
-          <button disabled={chosenRooms.length === 0 || chosenSessions.length === 0}
-            onClick={() => onPrint(chosenRooms, chosenSessions, { orientation, columns })}
-            className="flex-[2] py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-black text-sm disabled:opacity-50">🖨️ พิมพ์</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── ตารางภายในหน้าพิมพ์ ───────────────────────────────────────────────────────
-type PrintRow = { s: MakeupSession; cells: { slot: TimeSlot; entry?: TimetableEntry }[] };
-
-function MakeupPrintTable({ rows, compact, fs, subjectOf, teacherOf }: {
-  rows: PrintRow[]; compact: boolean; fs: number;
-  subjectOf: (e: TimetableEntry) => any; teacherOf: (id?: string | null) => any;
-}) {
-  const bd = "1px solid #475569";
-  const th: React.CSSProperties = { border: bd, padding: "3px 5px", background: "#e2e8f0", fontWeight: 800, textAlign: "center" };
-  const td: React.CSSProperties = { border: bd, padding: "3px 5px", verticalAlign: "middle" };
-  const small: React.CSSProperties = { fontSize: fs - 2.5, color: "#64748b", fontWeight: 600 };
-
-  return (
-    <table style={{ width: "100%", borderCollapse: "collapse", tableLayout: "auto" }}>
-      <thead>
-        {compact ? (
-          <tr><th style={th}>วันที่สอนชดเชย / สอนแทน</th><th style={th}>คาบ · เวลา</th><th style={th}>รายวิชา / ครู</th></tr>
-        ) : (
-          <tr><th style={th}>วันที่สอนชดเชย</th><th style={th}>สอนแทนวัน</th><th style={th}>คาบ</th><th style={th}>เวลา</th><th style={th}>รายวิชา</th><th style={th}>ครูผู้สอน</th></tr>
-        )}
-      </thead>
-      <tbody>
-        {rows.map(({ s, cells }) => cells.map(({ slot, entry }, ci) => {
-          const e = entry!;
-          const subj = subjectOf(e);
-          const t1 = teacherOf(e.teacher_id) ?? (e as any).teacher;
-          const t2 = teacherOf(e.teacher_id_2) ?? (e as any).teacher2;
-          const teacherText = `${displayName(t1)}${t2 ? ` / ${displayName(t2)}` : ""}`;
-          const replaced = s.replacesDate ? thaiDate(s.replacesDate) : `วัน${DAYS[s.sourceDay - 1]}`;
-          const key = `${s.id}-${slot.id}`;
-          if (compact) {
-            return (
-              <tr key={key}>
-                {ci === 0 && (
-                  <td style={{ ...td, textAlign: "center", background: "#f1f5f9" }} rowSpan={cells.length}>
-                    <div style={{ fontWeight: 800 }}>{thaiDate(s.date)}</div>
-                    <div style={small}>แทน{replaced}</div>
-                    <div style={small}>(ใช้ตารางวัน{DAYS[s.sourceDay - 1]})</div>
-                  </td>
-                )}
-                <td style={{ ...td, textAlign: "center", whiteSpace: "nowrap" }}>
-                  <div style={{ fontWeight: 800 }}>{slot.slot_label}</div>
-                  <div style={small}>ของวัน{DAYS[s.sourceDay - 1]}</div>
-                  <div>{makeupTimeLabel(s, slot)}</div>
-                </td>
-                <td style={td}>
-                  <div style={{ fontWeight: 700 }}>{subj?.name_th ?? "—"}{subj?.subject_code && <span style={{ fontWeight: 400, color: "#64748b" }}> ({subj.subject_code})</span>}</div>
-                  <div style={{ ...small, color: "#334155" }}>{teacherText}</div>
-                </td>
-              </tr>
-            );
-          }
-          return (
-            <tr key={key}>
-              {ci === 0 && (
-                <td style={{ ...td, textAlign: "center", fontWeight: 800, background: "#f1f5f9" }} rowSpan={cells.length}>{thaiDate(s.date)}</td>
-              )}
-              {ci === 0 && (
-                <td style={{ ...td, textAlign: "center", background: "#f8fafc" }} rowSpan={cells.length}>
-                  <div style={{ fontWeight: 700 }}>{replaced}</div>
-                  <div style={small}>(ใช้ตารางวัน{DAYS[s.sourceDay - 1]})</div>
-                </td>
-              )}
-              <td style={{ ...td, textAlign: "center", fontWeight: 800 }}>
-                {slot.slot_label}
-                <div style={small}>ของวัน{DAYS[s.sourceDay - 1]}</div>
-              </td>
-              <td style={{ ...td, textAlign: "center", whiteSpace: "nowrap" }}>{makeupTimeLabel(s, slot)}</td>
-              <td style={{ ...td, fontWeight: 700 }}>{subj?.name_th ?? "—"}{subj?.subject_code && <span style={{ fontWeight: 400, color: "#64748b" }}> ({subj.subject_code})</span>}</td>
-              <td style={td}>{teacherText}</td>
-            </tr>
-          );
-        }))}
-      </tbody>
-    </table>
-  );
-}
-
-// ── 1 หน้ากระดาษ: ย่อเนื้อหาให้พอดีหน้าอัตโนมัติ (วัดจริงแล้วลดสัดส่วนจนไม่ล้น) ──
-function MakeupFitPage({ wMm, hMm, isLast, children }: { wMm: number; hMm: number; isLast: boolean; children: React.ReactNode }) {
-  const outer = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const fit = () => {
-      const o = outer.current, i = inner.current;
-      if (!o || !i) return;
-      let z = 1;
-      (i.style as any).zoom = "1";
-      while (z > 0.3 && i.getBoundingClientRect().height > o.clientHeight) {
-        z = Math.round((z - 0.02) * 100) / 100;
-        (i.style as any).zoom = String(z);
-      }
-    };
-    fit();
-    const fonts = (document as any).fonts;
-    if (fonts?.ready) fonts.ready.then(fit);
-  }, []);
-  return (
-    <div ref={outer} style={{
-      width: `${wMm}mm`, height: `${hMm}mm`, overflow: "hidden", boxSizing: "border-box",
-      breakAfter: isLast ? "auto" : "page", pageBreakAfter: isLast ? "auto" : "always",
-    }}>
-      <div ref={inner}>{children}</div>
-    </div>
-  );
-}
-
-// ── หน้าพิมพ์ (render ผ่าน portal ลง body แล้วซ่อนทุกอย่างอื่นตอนพิมพ์) ──────────
-function MakeupPrintSheets({ rooms, sessions, entries, timeSlots, subjects, teachers, opts, onDone }: {
-  rooms: Classroom[]; sessions: MakeupSession[]; entries: TimetableEntry[]; timeSlots: TimeSlot[];
-  subjects: Subject[]; teachers: Teacher[]; opts: MakeupPrintOptions; onDone: () => void;
-}) {
-  // ขนาดพื้นที่พิมพ์ (A4 หักขอบ 12mm) เผื่อ 3mm กันล้น
-  const landscape = opts.orientation === "landscape";
-  const wMm = landscape ? 273 : 186;
-  const hMm = landscape ? 180 : 270;
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const start = () => { timer = setTimeout(() => window.print(), 800); };
-    const fonts = (document as any).fonts;
-    if (fonts?.ready) fonts.ready.then(start); else start();
-    const after = () => onDone();
-    window.addEventListener("afterprint", after);
-    return () => { clearTimeout(timer); window.removeEventListener("afterprint", after); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const sorted = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
-  const pages = rooms.map(room => {
-    const rows: PrintRow[] = sorted
-      .map(s => ({ s, cells: getRoomSessionCells(room, s, entries, timeSlots).filter(c => c.entry) }))
-      .filter(r => r.cells.length > 0);
-    return { room, rows, n: rows.reduce((a, r) => a + r.cells.length, 0) };
-  }).filter(p => p.n > 0)
-    .sort((a, b) => {
-      const ga = gradeGroupSortKey(a.room.grade_group), gb = gradeGroupSortKey(b.room.grade_group);
-      if (ga !== gb) return ga - gb;
-      return (a.room.grade_group ?? "").localeCompare(b.room.grade_group ?? "", "th", { numeric: true })
-        || (a.room.room_name ?? "").localeCompare(b.room.room_name ?? "", "th", { numeric: true });
-    });
-
-  const subjectOf = (e: TimetableEntry) => subjects.find(s => s.id === e.subject_id) ?? (e as any).subject;
-  const teacherOf = (id?: string | null) => id ? (teachers.find(t => t.id === id) ?? null) : null;
-
-  // แบ่งแถว (ตามวันชดเชย) ออกเป็น 2 ฝั่ง ให้จำนวนคาบใกล้เคียงกัน โดยไม่ตัดวันเดียวกันขาดครึ่ง
-  function splitRows(rows: PrintRow[], n: number): [PrintRow[], PrintRow[]] {
-    const left: PrintRow[] = []; let acc = 0; let i = 0;
-    for (; i < rows.length; i++) {
-      const c = rows[i].cells.length;
-      if (left.length > 0 && acc + c / 2 > n / 2) break;
-      left.push(rows[i]); acc += c;
-    }
-    return [left, rows.slice(i)];
-  }
-
-  const fs = 13;
-  return createPortal(
-    <div className="makeup-print-root">
-      <style>{`
-        .makeup-print-root { position: absolute; left: -99999px; top: 0; background: #fff; color: #0f172a; font-size: ${fs}px; line-height: 1.3; }
-        @media print {
-          @page { size: A4 ${opts.orientation}; margin: 12mm; }
-          body > *:not(.makeup-print-root) { display: none !important; }
-          .makeup-print-root { position: static !important; left: auto !important; }
-          .makeup-print-root * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        }
-      `}</style>
-      {pages.length === 0 && <p style={{ padding: 20 }}>ไม่มีคาบชดเชยที่จะพิมพ์</p>}
-      {pages.map(({ room, rows, n }, idx) => {
-        const [colA, colB] = opts.columns === 2 ? splitRows(rows, n) : [rows, []];
-        return (
-          <MakeupFitPage key={room.id} wMm={wMm} hMm={hMm} isLast={idx === pages.length - 1}>
-            <div style={{ textAlign: "center", marginBottom: 8 }}>
-              <div style={{ fontSize: fs + 4, fontWeight: 900 }}>ตารางสอนชดเชย · โรงเรียนวัดเขียนเขต</div>
-              <div style={{ fontSize: fs + 6, fontWeight: 900, marginTop: 4, border: "2px solid #0f172a", borderRadius: 8, display: "inline-block", padding: "1px 18px" }}>
-                ห้อง {room.grade_group} {room.room_name}
-              </div>
-              <div style={{ fontSize: fs - 1.5, color: "#475569", marginTop: 4 }}>{MAKEUP_HOLIDAY_NOTE}</div>
-            </div>
-            {opts.columns === 2 ? (
-              <div style={{ display: "flex", gap: "5mm", alignItems: "flex-start" }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <MakeupPrintTable rows={colA} compact fs={fs} subjectOf={subjectOf} teacherOf={teacherOf} />
-                </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  {colB.length > 0 && <MakeupPrintTable rows={colB} compact fs={fs} subjectOf={subjectOf} teacherOf={teacherOf} />}
-                </div>
-              </div>
-            ) : (
-              <MakeupPrintTable rows={rows} compact={false} fs={fs} subjectOf={subjectOf} teacherOf={teacherOf} />
-            )}
-          </MakeupFitPage>
-        );
-      })}
-    </div>,
-    document.body
-  );
-}
-
-// ══════════════════════════════════════════════════════════════════════════════
-function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teachers, isAdmin }: {
-  classrooms: Classroom[]; entries: TimetableEntry[]; timeSlots: TimeSlot[]; subjects: Subject[]; teachers: Teacher[];
-  isAdmin: boolean;
-}) {
-  const [mode, setMode] = useState<"school" | "room" | "teacher">("school");
-  const [sessions, setSessions] = useState<MakeupSession[]>(DEFAULT_MAKEUP_SESSIONS);
-  const [usingDefaults, setUsingDefaults] = useState(true);
-  const [sessionId, setSessionId] = useState(DEFAULT_MAKEUP_SESSIONS[0].id);
-  const [roomId, setRoomId] = useState("");
-  const [teacherId, setTeacherId] = useState("");
-  const [showSettings, setShowSettings] = useState(false);
-  const [showPrint, setShowPrint] = useState(false);
-  const [printJob, setPrintJob] = useState<{ rooms: Classroom[]; sessions: MakeupSession[]; opts: MakeupPrintOptions } | null>(null);
-
-  const loadSessions = useCallback(async () => {
-    const { data, error } = await (supabase.from("makeup_sessions") as any).select("*").order("date");
-    if (error) { console.warn("[makeup_sessions] โหลดไม่ได้ ใช้ค่าเริ่มต้น:", error.message); return; }
-    if (data && data.length > 0) {
-      const list = (data as any[]).map(rowToSession);
-      setSessions(list); setUsingDefaults(false);
-      setSessionId(prev => list.some(s => s.id === prev) ? prev : list[0].id);
-    } else {
-      setSessions(DEFAULT_MAKEUP_SESSIONS); setUsingDefaults(true);
-    }
-  }, []);
-  useEffect(() => { loadSessions(); }, [loadSessions]);
-
-  const roomIdSet = new Set(classrooms.map(r => r.id));
-  const scopedEntries = entries.filter(e => roomIdSet.has(e.classroom_id));
-
-  const sortedRooms = [...classrooms].sort((a, b) => {
-    const ga = gradeGroupSortKey(a.grade_group), gb = gradeGroupSortKey(b.grade_group);
-    if (ga !== gb) return ga - gb;
-    return (a.grade_group ?? "").localeCompare(b.grade_group ?? "", "th", { numeric: true })
-      || (a.room_name ?? "").localeCompare(b.room_name ?? "", "th", { numeric: true });
-  });
-  const sortedSessions = [...sessions].sort((a, b) => a.date.localeCompare(b.date));
-
-  const session = sortedSessions.find(s => s.id === sessionId) ?? sortedSessions[0];
-  const room = classrooms.find(c => c.id === roomId) ?? sortedRooms[0];
-  const subjectOf = (e: TimetableEntry) => subjects.find(s => s.id === e.subject_id) ?? (e as any).subject;
-  const teacherOf = (id?: string | null) => id ? (teachers.find(t => t.id === id) ?? null) : null;
-
-  // ⚠️ คาบของวันที่ถูกชดเชยแบบ "บางคาบ" ที่ยังไม่มีวันรองรับครบ
-  const uncovered = (() => {
-    const byDay = new Map<number, Set<string>>();
-    sessions.filter(s => s.periods !== "all").forEach(s => {
-      const set = byDay.get(s.sourceDay) ?? new Set<string>();
-      (s.periods as string[]).forEach(p => set.add(p));
-      byDay.set(s.sourceDay, set);
-    });
-    const out = new Set<string>();
-    byDay.forEach((covered, day) => {
-      if (sessions.some(s => s.periods === "all" && s.sourceDay === day)) return;
-      classrooms.forEach(r => getRoomSessionCells(r, { sourceDay: day, periods: "all" }, scopedEntries, timeSlots)
-        .forEach(({ slot, entry }) => { if (entry && !covered.has(slot.slot_label ?? "")) out.add(`${slot.slot_label} ของวัน${DAYS[day - 1]}`); }));
-    });
-    return [...out].sort();
-  })();
-
-  const sel = "bg-white border-2 border-slate-200 rounded-xl px-3 py-2 text-sm font-bold focus:outline-none focus:border-teal-400";
-
-  function Cell({ s, slot, entry }: { s: MakeupSession; slot: TimeSlot; entry?: TimetableEntry }) {
-    if (!entry) return <div className="rounded-lg border border-dashed border-slate-200 px-2 py-2 text-[10px] text-slate-300 text-center min-h-[64px]">ว่าง</div>;
-    const idx = Math.max(0, subjects.findIndex(x => x.id === entry.subject_id));
-    const c = SUBJECT_COLORS[idx % SUBJECT_COLORS.length];
-    const t1 = teacherOf(entry.teacher_id) ?? (entry as any).teacher;
-    const t2 = teacherOf(entry.teacher_id_2) ?? (entry as any).teacher2;
-    return (
-      <div className={`rounded-lg border-2 px-2 py-1.5 min-h-[64px] ${c.bg} ${c.border} ${c.text}`}>
-        <p className="text-[9px] font-bold opacity-70">ชด{slot.slot_label} ของวัน{DAYS[s.sourceDay - 1]} · {makeupTimeLabel(s, slot)}</p>
-        <p className="font-black text-[11px] leading-tight line-clamp-2">{(subjectOf(entry) as any)?.name_th ?? "—"}</p>
-        <p className="text-[10px] font-bold opacity-80 leading-tight">{displayName(t1)}{t2 ? ` + ${displayName(t2)}` : ""}</p>
-      </div>
-    );
-  }
-
-  function SessionHeader({ s }: { s: MakeupSession }) {
-    const dc = DAY_COLORS[s.sourceDay - 1];
-    return (
-      <div className={`${dc.header} rounded-t-2xl px-4 py-2.5`}>
-        <p className="font-black text-white text-sm">📆 สอนชดเชย {thaiDate(s.date)}</p>
-        <p className="text-white/90 text-xs">
-          {s.replacesDate ? `แทน${thaiDate(s.replacesDate)} · ` : ""}ใช้ตารางวัน{DAYS[s.sourceDay - 1]} ·{" "}
-          {s.periods === "all" ? "สอนทั้งวัน" : `${s.periods.join(", ")}${s.startTime ? ` (${s.startTime}–${s.endTime} น.)` : ""}`}
-        </p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {showSettings && (
-        <MakeupSettingsModal sessions={sessions} usingDefaults={usingDefaults} onClose={() => setShowSettings(false)} onReload={loadSessions} />
-      )}
-      {showPrint && (
-        <MakeupPrintModal rooms={sortedRooms} sessions={sessions} onClose={() => setShowPrint(false)}
-          onPrint={(rs, ss, opts) => { setShowPrint(false); setPrintJob({ rooms: rs, sessions: ss, opts }); }} />
-      )}
-      {printJob && (
-        <MakeupPrintSheets rooms={printJob.rooms} sessions={printJob.sessions} entries={scopedEntries} timeSlots={timeSlots}
-          subjects={subjects} teachers={teachers} opts={printJob.opts} onDone={() => setPrintJob(null)} />
-      )}
-
-      <div className="flex items-start justify-between flex-wrap gap-3 print:hidden">
-        <div>
-          <h2 className="text-xl font-black text-slate-800">📆 ตารางสอนชดเชย</h2>
-          <p className="text-slate-400 text-sm">{MAKEUP_HOLIDAY_NOTE}</p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          {isAdmin && (
-            <>
-              <button onClick={() => setShowSettings(true)}
-                className="px-3 py-2 rounded-xl border-2 border-teal-200 bg-teal-50 text-teal-700 font-black text-xs hover:bg-teal-100">⚙️ ตั้งค่าวันชดเชย</button>
-              <button onClick={() => setShowPrint(true)}
-                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-black text-xs">🖨️ พิมพ์ชดเชย (A4)</button>
-            </>
-          )}
-          <div className="flex bg-slate-100 rounded-xl p-1 gap-0.5">
-            {([["school", "🏫 ทั้งโรงเรียน"], ["room", "🚪 รายห้อง"], ["teacher", "👤 รายครู"]] as const).map(([k, label]) => (
-              <button key={k} onClick={() => setMode(k)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-black ${mode === k ? "bg-white shadow text-slate-800" : "text-slate-500"}`}>{label}</button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {uncovered.length > 0 && (
-        <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl px-4 py-3 print:hidden">
-          <p className="text-amber-700 font-black text-sm">⚠️ ยังไม่มีวันชดเชยให้: {uncovered.join(", ")}</p>
-          <p className="text-amber-600 text-xs font-bold">ห้องที่มีคาบเหล่านี้จะไม่ถูกแสดงในตารางชดเชย — {isAdmin ? "กด “⚙️ ตั้งค่าวันชดเชย” เพื่อเพิ่มวัน" : "แจ้งแอดมินให้เพิ่มวันชดเชย"}</p>
-        </div>
-      )}
-
-      {/* ── ทั้งโรงเรียน ── */}
-      {mode === "school" && session && (
-        <>
-          <div className="flex gap-2 flex-wrap print:hidden">
-            {sortedSessions.map(s => (
-              <button key={s.id} onClick={() => setSessionId(s.id)}
-                className={`px-3 py-2 rounded-xl border-2 text-xs font-black ${session.id === s.id ? "bg-teal-600 border-teal-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>
-                {new Date(s.date + "T00:00:00").getDate()} {TH_MONTHS[new Date(s.date + "T00:00:00").getMonth()]}
-                <span className="font-bold opacity-70"> · {s.periods === "all" ? "ทั้งวัน" : s.periods.join(",")}</span>
-              </button>
-            ))}
-          </div>
-          {(() => {
-            const rows = sortedRooms
-              .map(r => ({ room: r, cells: getRoomSessionCells(r, session, scopedEntries, timeSlots) }))
-              .filter(r => r.cells.some(c => c.entry));
-            const maxCols = Math.max(1, ...rows.map(r => r.cells.length));
-            return (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <SessionHeader s={session} />
-                <p className="px-4 py-2 text-xs text-slate-500 bg-slate-50 border-b border-slate-100">{session.note ? `${session.note} · ` : ""}{rows.length} ห้อง</p>
-                <div className="overflow-x-auto">
-                  <table className="border-collapse w-full" style={{ minWidth: `${120 + maxCols * 130}px` }}>
-                    <tbody>
-                      {rows.map(({ room: r, cells }) => (
-                        <tr key={r.id} className="border-b border-slate-100 align-top">
-                          <td className="px-2 py-2 w-28 bg-slate-50 border-r border-slate-200 sticky left-0">
-                            <p className="font-black text-xs text-slate-700">{r.room_name}</p>
-                            <p className="text-[10px] text-slate-400">{r.grade_group}</p>
-                          </td>
-                          {cells.map(({ slot, entry }) => (
-                            <td key={slot.id} className="p-1 border-r border-slate-100" style={{ minWidth: 130 }}>
-                              <Cell s={session} slot={slot} entry={entry} />
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
-                      {rows.length === 0 && (
-                        <tr><td className="text-center text-slate-400 py-10 text-sm font-bold">ไม่มีคาบที่ต้องสอนชดเชยในวันนี้</td></tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            );
-          })()}
-        </>
-      )}
-
-      {/* ── รายห้อง ── */}
-      {mode === "room" && room && (
-        <>
-          <select value={room.id} onChange={e => setRoomId(e.target.value)} className={sel + " print:hidden"}>
-            {sortedRooms.map(r => <option key={r.id} value={r.id}>{r.grade_group} {r.room_name}</option>)}
-          </select>
-          <h3 className="font-black text-slate-700">{room.grade_group} {room.room_name}</h3>
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            {sortedSessions.map(s => {
-              const cells = getRoomSessionCells(room, s, scopedEntries, timeSlots);
-              if (!cells.some(c => c.entry)) return null;
-              return (
-                <div key={s.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                  <SessionHeader s={s} />
-                  <div className="p-3 grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {cells.map(({ slot, entry }) => <Cell key={slot.id} s={s} slot={slot} entry={entry} />)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {/* ── รายครู ── */}
-      {mode === "teacher" && (
-        <>
-          <select value={teacherId} onChange={e => setTeacherId(e.target.value)} className={sel + " print:hidden min-w-[240px]"}>
-            <option value="">— เลือกครู —</option>
-            {[...teachers].sort((a, b) => displayName(a).localeCompare(displayName(b), "th")).map(t => <option key={t.id} value={t.id}>{displayName(t)}</option>)}
-          </select>
-          {!teacherId ? (
-            <div className="text-center py-12 text-slate-400 bg-white rounded-2xl border border-slate-200 text-sm font-bold">เลือกครูเพื่อดูตารางสอนชดเชย</div>
-          ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {sortedSessions.map(s => {
-                const items = sortedRooms.flatMap(r => getRoomSessionCells(r, s, scopedEntries, timeSlots)
-                  .filter(({ entry }) => entry && (entry.teacher_id === teacherId || entry.teacher_id_2 === teacherId))
-                  .map(({ slot, entry }) => ({ room: r, slot, entry: entry! })))
-                  .sort((a, b) => a.slot.start_time.localeCompare(b.slot.start_time));
-                return (
-                  <div key={s.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                    <SessionHeader s={s} />
-                    <div className="p-3 space-y-2">
-                      {items.length === 0 ? <p className="text-center text-slate-300 text-xs font-bold py-3">ไม่มีสอน</p> : items.map(({ room: r, slot, entry }) => (
-                        <div key={`${r.id}-${slot.id}`} className="flex items-center gap-3 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2">
-                          <div className="w-24 shrink-0">
-                            <p className="text-xs font-black text-slate-600">{slot.slot_label}</p>
-                            <p className="text-[10px] text-slate-400">{makeupTimeLabel(s, slot)}</p>
-                          </div>
-                          <p className="flex-1 text-sm font-bold text-slate-800 truncate">{(subjectOf(entry) as any)?.name_th ?? "—"}</p>
-                          <span className="text-xs font-black text-teal-700 bg-teal-50 border border-teal-200 rounded-lg px-2 py-0.5 shrink-0">{r.room_name}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
     </div>
   );
 }
