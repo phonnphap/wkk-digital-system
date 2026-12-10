@@ -18,8 +18,10 @@ const thDate = (d: string) =>
   new Date(d).toLocaleDateString("th-TH", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Bangkok" });
 
 async function postToFlow(payload: any) {
-  const url = process.env.POWER_AUTOMATE_GOOUT_URL;
-  if (!url) throw new Error("POWER_AUTOMATE_GOOUT_URL is not set");
+  const url = process.env.TEAMS_GOOUT_WEBHOOK_URL
+  ?? process.env.POWER_AUTOMATE_GOOUT_URL
+  ?? process.env.TEAMS_LEAVE_WEBHOOK_URL;
+if (!url) throw new Error("TEAMS_GOOUT_WEBHOOK_URL is not set");
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
   if (!res.ok) throw new Error(`flow HTTP ${res.status}: ${await res.text().catch(() => "")}`);
 }

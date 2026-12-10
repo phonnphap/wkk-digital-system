@@ -1147,6 +1147,28 @@ function ApproverDashboard({ user, allTeachers, canApprove }: { user: UserProfil
     }
   }
 
+  const [backfilling, setBackfilling] = useState(false);
+
+async function backfillTeams() {
+  const targets = requests
+    .filter(r => r.status !== "draft")
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  if (!confirm(`ส่งแจ้งเตือน Teams ย้อนหลัง ${targets.length} รายการ ยืนยัน?`)) return;
+  setBackfilling(true);
+  let ok = 0, fail = 0;
+  for (const r of targets) {
+    const event = r.status === "pending" ? "submitted"
+      : r.status === "approved" ? "approved"
+      : r.status === "rejected" ? "rejected" : "cancelled";
+    const sent = await pushOutTeams(supabase, r.id, event as any,
+      event === "rejected" ? { reason: r.reject_reason } : undefined);
+    if (sent) ok++; else fail++;
+    await new Promise(res => setTimeout(res, 500));
+  }
+  setBackfilling(false);
+  alert(`ส่งสำเร็จ ${ok} รายการ${fail ? ` · ล้มเหลว ${fail} (ดู Vercel logs)` : ""}`);
+}
+
   // ── รายบุคคล / กราฟ ──
   const byUser = useMemo(() => {
     const m = new Map<string, any[]>();
@@ -1215,6 +1237,12 @@ function ApproverDashboard({ user, allTeachers, canApprove }: { user: UserProfil
 
       <div className="px-4 py-5 space-y-5 max-w-5xl mx-auto">
         <StatCards s={stats} />
+        {isSuper && (
+  <button disabled={backfilling} onClick={backfillTeams}
+    className="px-4 py-2 rounded-xl bg-indigo-50 border-2 border-indigo-200 text-indigo-700 text-xs font-black disabled:opacity-50">
+    {backfilling ? "⏳ กำลังส่ง..." : "🔔 ส่งแจ้งเตือน Teams ย้อนหลัง"}
+  </button>
+)}
         <div className="flex gap-1 bg-slate-100 p-1.5 rounded-2xl border border-slate-200 overflow-x-auto">
           {([["pending", "⏳ รออนุมัติ"], ["today", "🚶 วันนี้"], ["history", "📋 ทั้งหมด"], ["summary", "👥 รายบุคคล"], ["graph", "📊 กราฟ"]] as const).map(([k, l]) => (
             <button key={k} onClick={() => setTab(k)} className={`flex-1 min-w-[96px] py-2.5 rounded-xl text-sm font-black flex items-center justify-center gap-1 ${tab === k ? "bg-white text-slate-800 shadow border border-slate-200" : "text-slate-500"}`}>
@@ -1223,6 +1251,7 @@ function ApproverDashboard({ user, allTeachers, canApprove }: { user: UserProfil
             </button>
           ))}
         </div>
+
 
         {loading ? <div className="text-center py-10 text-slate-400">กำลังโหลด...</div> : (
           <>

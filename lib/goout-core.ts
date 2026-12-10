@@ -470,16 +470,17 @@ export async function sendMail(to: string[], subject: string, html: string) {
   } catch (e) { console.warn("[goout sendMail]", e); }
 }
 
-export async function pushOutTeams(sb: SB, outId: string, event: "submitted" | "edited" | "approved" | "rejected" | "substituted" | "cancelled", extra?: any) {
+export async function pushOutTeams(sb: SB, outId: string, event: "submitted" | "edited" | "approved" | "rejected" | "substituted" | "cancelled", extra?: any): Promise<boolean> {
   try {
     const { data: { session } } = await sb.auth.getSession();
-    if (!session) return;
-    await fetch("/api/goout-notify", {
+    if (!session) return false;
+    const res = await fetch("/api/goout-notify", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
       body: JSON.stringify({ outId, event, ...extra }),
     });
-  } catch (e) { console.warn("[pushOutTeams]", e); }
+    return res.ok;
+  } catch (e) { console.warn("[pushOutTeams]", e); return false; }
 }
 
 function mailHtml(c1: string, c2: string, title: string, rows: [string, string][], note?: string) {
