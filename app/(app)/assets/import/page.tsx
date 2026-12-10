@@ -56,7 +56,8 @@ export default function ImportPage() {
         const category = cat || (typ ? `${typ.slice(0, 2)}:${name}` : "");
         if (!category) { bad++; continue; }
         const list = expandCodes(codes); const total = Math.max(Number(qty) || 0, list.length, 1);
-        const base = { ...blank, fy: fyDef, name, category, location: room, status: STATUS_TH[st] ?? "", condition: COND_TH[cond] ?? "", note };
+        const yr = note.match(/(?<!\d)25(\d{2})(?!\d)/)?.[1];
+const base = { ...blank, fy: yr ?? fyDef, name, category, location: room, status: STATUS_TH[st] ?? "", condition: COND_TH[cond] ?? "", note };
         list.forEach((c) => all.push({ ...base, code: c, qty: "1" }));
         if (total > list.length) all.push({ ...base, code: "", qty: String(total - list.length) });
         n += total;

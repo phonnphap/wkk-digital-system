@@ -12,7 +12,8 @@ export default function AssetsPage() {
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState(""); const [zone, setZone] = useState(""); const [status, setStatus] = useState("");
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const [noSticker, setNoSticker] = useState(false); const [onlyMine, setOnlyMine] = useState(false);
+const [stk, setStk] = useState<"" | "no" | "yes">("");
+const [onlyMine, setOnlyMine] = useState(false);
   const myRooms = useMyRooms(); const mineKeys = myRooms.map(roomKey);
 
   useEffect(() => {
@@ -21,9 +22,10 @@ export default function AssetsPage() {
   }, []);
 
   const shown = useMemo(() => rows.filter((a) =>
-    (!zone || a.asset_locations?.zone === zone) && (!status || a.status === status) &&
-    (!noSticker || !a.sticker_attached) && (!onlyMine || mineKeys.includes(roomKey(a.asset_locations?.name ?? ""))) &&
-    (!q || `${a.name} ${a.asset_code} ${a.asset_locations?.name ?? ""}`.toLowerCase().includes(q.toLowerCase()))), [rows, q, zone, status, noSticker, onlyMine, myRooms]);
+  (!zone || a.asset_locations?.zone === zone) && (!status || a.status === status) &&
+  (!stk || (stk === "no" ? !a.sticker_attached : !!a.sticker_attached)) &&
+  (!onlyMine || mineKeys.includes(roomKey(a.asset_locations?.name ?? ""))) &&
+  (!q || `${a.name} ${a.asset_code} ${a.asset_locations?.name ?? ""}`.toLowerCase().includes(q.toLowerCase()))), [rows, q, zone, status, stk, onlyMine, myRooms]);
   const count = (s: string) => rows.filter((a) => a.status === s).length;
   const canEdit = role !== "executive";
   const toggle = (id: string) => setSel((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -64,7 +66,17 @@ export default function AssetsPage() {
           {Object.entries(ZONES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         {myRooms.length > 0 && <button onClick={() => setOnlyMine(!onlyMine)} className={`rounded-xl border px-3 py-2 text-sm font-semibold ${onlyMine ? "border-blue-400 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600"}`}>🏫 ห้องของฉัน</button>}
-        <button onClick={() => setNoSticker(!noSticker)} className={`rounded-xl border px-3 py-2 text-sm font-semibold ${noSticker ? "border-amber-400 bg-amber-50 text-amber-700" : "border-slate-200 bg-white text-slate-600"}`}>🏷️ ยังไม่ติดสติกเกอร์ ({rows.filter((a) => !a.sticker_attached).length})</button>
+<div className="flex overflow-hidden rounded-xl border border-slate-200 text-sm font-semibold">
+  {([["", "ทั้งหมด"], ["no", `🏷️ ยังไม่ติด (${rows.filter((a) => !a.sticker_attached).length})`], ["yes", "ติดแล้ว"]] as const).map(([k, t]) => (
+    <button key={k} onClick={() => setStk(k)} className={`px-3 py-2 ${stk === k ? "bg-amber-50 text-amber-700" : "bg-white text-slate-600"}`}>{t}</button>
+  ))}
+</div>
+{canEdit && shown.length > 0 && (
+  <button onClick={() => setSel(sel.size === shown.length ? new Set() : new Set(shown.map((a) => a.id)))}
+    className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600">
+    {sel.size === shown.length ? "ยกเลิกเลือก" : `เลือกทั้งหมด (${shown.length})`}
+  </button>
+)}
         {sel.size > 0 && (
           <button onClick={() => router.push(`/assets/print?ids=${[...sel].join(",")}`)}
             className="flex items-center gap-1.5 rounded-xl bg-slate-800 px-3 py-2 text-sm font-semibold text-white"><Printer className="h-4 w-4" />พิมพ์สติกเกอร์ ({sel.size})</button>
