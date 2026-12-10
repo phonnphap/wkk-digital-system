@@ -497,40 +497,49 @@ function buildSends(c: Ctx): Send[] {
   }
   return out;
 }
+// ───────────── ส่ง (Power Automate + SharePoint TeamsCards) ─────────────
+// Flow รับ { messages: [{ key, recipient, card, notify, notifyText }] }
+//  - key เคยมีใน SharePoint → อัปเดตการ์ดใบเดิม (+ ข้อความสั้นเด้งแจ้งเตือนถ้า notify)
+//  - key ใหม่ → โพสต์การ์ดใหม่ แล้ว Flow เก็บ Message ID ลง SharePoint เอง
+type FlowMessage = { key: string; recipient: string; card: any; notify: boolean; notifyText: string };
 
-// ───────────── ส่ง ─────────────
-async function callFlow(url: string, payload: any): Promise<{ messageId?: string } | null> {
+// 1 คน 1 การ์ดต่อใบลา
+const cardKey = (leaveId: string, email: string) => `leave:${leaveId}:${email.toLowerCase()}`;
+// body[0] = ชื่อระบบ, body[1] = หัวข้อสถานะ (จาก wrapCard)
+const cardTitle = (card: any): string => card?.body?.[1]?.text ?? "อัปเดตใบลา";
+
+async function sendToFlow(url: string, messages: FlowMessage[]): Promise<boolean> {
+  if (messages.length === 0) return true;
   try {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    if (!r.ok) { console.warn("[teams]", payload.action, payload.to, r.status); return null; }
-    return (await r.json().catch(() => ({}))) ?? {};
-  } catch (e) { console.warn("[teams] fetch error", e); return null; }
-}
-
-async function remember(leaveId: string, s: Send, messageId: string) {
-  await admin.from("leave_teams_messages").upsert({
-    leave_id: leaveId, email: s.to.toLowerCase(), role: s.role, message_id: messageId,
-    updated_at: new Date().toISOString(),
-  });
-}
-
-async function deliver(url: string, leaveId: string, s: Send, existing?: Stored) {
-  if (existing) {
-    const r = await callFlow(url, { action: "update", to: s.to, messageId: existing.message_id, card: s.card });
-    if (r) { await remember(leaveId, s, existing.message_id); return; }   // อัปเดตการ์ดเดิมสำเร็จ
-    // อัปเดตไม่ได้ (เช่นข้อความถูกลบ) → ตกไปสร้างใหม่
+    const r = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages }),
+    });
+    if (!r.ok) {
+      console.warn("[teams] flow error", r.status, await r.text().catch(() => ""));
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.warn("[teams] fetch error", e);
+    return false;
   }
-  const r = await callFlow(url, { action: "create", to: s.to, card: s.card });
-  if (r?.messageId) await remember(leaveId, s, r.messageId);
-  else console.warn("[teams] ไม่ได้รับ messageId จาก Flow — ครั้งหน้าจะสร้างการ์ดใหม่อีก", s.to);
 }
 
-export async function post(url: string, to: string, card: any) {
-  const r = await fetch(url, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ to, card }),
-  });
-  if (!r.ok) console.warn("[teams] send failed", to, r.status);
+// จำว่าใครเคยได้การ์ดใบลานี้ในบทบาทอะไร เพื่อรีเฟรชการ์ดของเขาในรอบถัดไป
+async function remember(leaveId: string, sends: Send[]) {
+  if (sends.length === 0) return;
+  const now = new Date().toISOString();
+  await admin.from("leave_teams_messages").upsert(
+    sends.map(s => ({
+      leave_id: leaveId,
+      email: s.to.toLowerCase(),
+      role: s.role,
+      message_id: cardKey(leaveId, s.to),   // เก็บ key แทน (Message ID จริงอยู่ใน SharePoint)
+      updated_at: now,
+    }))
+  );
 }
 
 export async function notifyLeaveTeams(leaveId: string, event: LeaveEvent, slot?: 1 | 2 | 3, reason?: string, actorId?: string) {
@@ -540,21 +549,49 @@ export async function notifyLeaveTeams(leaveId: string, event: LeaveEvent, slot?
   if (!ctx) return;
 
   const { data: stored } = await admin.from("leave_teams_messages")
-    .select("email,role,message_id").eq("leave_id", leaveId);
-  const storedBy = new Map<string, Stored>((stored ?? []).map((m: any) => [m.email.toLowerCase(), m as Stored]));
+    .select("email,role").eq("leave_id", leaveId);
+  const storedBy = new Map<string, { email: string; role: Role }>(
+    (stored ?? []).map((m: any) => [m.email.toLowerCase(), m])
+  );
 
+  // คนที่ต้องรู้เรื่อง event นี้ → อัปเดตการ์ด + เด้งแจ้งเตือน
   const sends = buildSends(ctx);
-
-  // คนที่เคยได้การ์ดแต่ไม่อยู่ในรอบนี้ (เช่น ผู้อนุมัติลำดับ 1 หลังกดอนุมัติ) → แก้การ์ดเดิมให้เป็นสถานะล่าสุด
+  // คนที่เคยได้การ์ดแต่ไม่เกี่ยวกับ event นี้ (เช่น ผู้อนุมัติลำดับ 1 หลังลำดับ 2 อนุมัติ) → รีเฟรชการ์ดเงียบ ๆ
+  const silent = new Set<string>();
   if (event !== "acknowledged") {
     const have = new Set(sends.map(s => s.to.toLowerCase()));
     for (const m of storedBy.values()) {
       if (have.has(m.email.toLowerCase())) continue;
       const card = cardForRole(ctx, m.role, m.email);
-      if (card) sends.push({ to: m.email, role: m.role, card });
+      if (card) {
+        sends.push({ to: m.email, role: m.role, card });
+        silent.add(m.email.toLowerCase());
+      }
     }
   }
-  await Promise.allSettled(sends.map(s => deliver(url, leaveId, s, storedBy.get(s.to.toLowerCase()))));
+
+  const who = `${nm(ctx.requester)} · ${ctx.dateText}`;
+  const messages: FlowMessage[] = sends.map(s => {
+    const email = s.to.toLowerCase();
+    const hadCard = storedBy.has(email);          // การ์ดใหม่เด้งเองอยู่แล้ว ไม่ต้องส่งข้อความซ้ำ
+    return {
+      key: cardKey(leaveId, email),
+      recipient: s.to,
+      card: s.card,
+      notify: hadCard && !silent.has(email) && event !== "acknowledged",
+      notifyText: `🔔 ${cardTitle(s.card)} (${who})`,
+    };
+  });
+
+  if (await sendToFlow(url, messages)) await remember(leaveId, sends);
+}
+
+export async function post(url: string, to: string, card: any) {
+  const r = await fetch(url, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to, card }),
+  });
+  if (!r.ok) console.warn("[teams] send failed", to, r.status);
 }
 
 // ───────────── อนุมัติ/ไม่อนุมัติ ─────────────
@@ -602,6 +639,9 @@ export async function remindLeaveApprover(leaveId: string, slot: 1 | 2 | 3) {
   ], [openUrl("เปิดในระบบ", `${SITE}/leave`)]);
 
   // ส่งเป็นข้อความใหม่ (เสียงเตือนดัง) และไม่เก็บ messageId ทับการ์ดหลัก
-  const r = await callFlow(url, { action: "create", to: APPROVER_EMAILS[slot], card });
-  if (!r) throw new Error("ส่ง Teams ไม่สำเร็จ");
+  const ok = await sendToFlow(url, [{
+    key: `remind:${leaveId}:${slot}:${Date.now()}`,
+    recipient: APPROVER_EMAILS[slot], card, notify: false, notifyText: "",
+  }]);
+  if (!ok) throw new Error("ส่ง Teams ไม่สำเร็จ");
 }

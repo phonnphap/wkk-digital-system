@@ -2756,9 +2756,9 @@ function MakeupPrintSheets({ rooms, sessions, entries, timeSlots, subjects, teac
   );
 }
 
-function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teachers, isAdmin }: {
+function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teachers, isAdmin, currentUserId }: {
   classrooms: Classroom[]; entries: TimetableEntry[]; timeSlots: TimeSlot[]; subjects: Subject[]; teachers: Teacher[];
-  isAdmin: boolean;
+  isAdmin: boolean; currentUserId: string;
 }) {
   const [mode, setMode] = useState<"school" | "room" | "teacher">("school");
   const [sessions, setSessions] = useState<MakeupSession[]>(DEFAULT_MAKEUP_SESSIONS);
@@ -2798,6 +2798,9 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
 
   const session = sortedSessions.find(s => s.id === sessionId) ?? sortedSessions[0];
   const room = classrooms.find(c => c.id === roomId) ?? sortedRooms[0];
+  // ★ แอดมินเลือกครูได้เอง · คนอื่นถูกล็อกเป็นตัวเอง
+const effTeacherId = isAdmin ? teacherId : currentUserId;
+const effTeacher = teachers.find(t => t.id === effTeacherId);
   const subjectOf = (e: TimetableEntry) => subjects.find(s => s.id === e.subject_id) ?? (e as any).subject;
   const teacherOf = (id?: string | null) => id ? (teachers.find(t => t.id === id) ?? null) : null;
 
@@ -2884,11 +2887,13 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
             </>
           )}
           <div className="flex bg-slate-100 rounded-xl p-1 gap-0.5">
-            {([["school", "🏫 ทั้งโรงเรียน"], ["room", "🚪 รายห้อง"], ["teacher", "👤 รายครู"]] as const).map(([k, label]) => (
-              <button key={k} onClick={() => setMode(k)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-black ${mode === k ? "bg-white shadow text-slate-800" : "text-slate-500"}`}>{label}</button>
-            ))}
-          </div>
+  {([["school", "🏫 ทั้งโรงเรียน"], ["room", "🚪 รายห้อง"], ["teacher", "👤 รายครู"]] as const).map(([k, label]) => (
+    <button key={k} onClick={() => setMode(k)}
+      className={`px-3 py-1.5 rounded-lg text-xs font-black ${mode === k ? "bg-white shadow text-slate-800" : "text-slate-500"}`}>
+      {k === "teacher" && !isAdmin ? "👤 ของฉัน" : label}
+    </button>
+  ))}
+</div>
         </div>
       </div>
 
@@ -2984,46 +2989,56 @@ function MakeupSchedulePanel({ classrooms, entries, timeSlots, subjects, teacher
         </>
       )}
 
-      {/* ── รายครู ── */}
-      {mode === "teacher" && (
-        <>
-          <select value={teacherId} onChange={e => setTeacherId(e.target.value)} className={sel + " print:hidden min-w-[240px]"}>
-            <option value="">— เลือกครู —</option>
-            {[...teachers].sort((a, b) => displayName(a).localeCompare(displayName(b), "th")).map(t => <option key={t.id} value={t.id}>{displayName(t)}</option>)}
-          </select>
-          {!teacherId ? (
-            <div className="text-center py-12 text-slate-400 bg-white rounded-2xl border border-slate-200 text-sm font-bold">เลือกครูเพื่อดูตารางสอนชดเชย</div>
-          ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-              {sortedSessions.map(s => {
-                const items = sortedRooms.flatMap(r => getRoomSessionCells(r, s, scopedEntries, timeSlots)
-                  .filter(({ entry }) => entry && (entry.teacher_id === teacherId || entry.teacher_id_2 === teacherId))
-                  .map(({ slot, entry }) => ({ room: r, slot, entry: entry! })))
-                  .sort((a, b) => a.slot.start_time.localeCompare(b.slot.start_time));
-                return (
-                  <div key={s.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                    <SessionHeader s={s} />
-                    <div className="p-3 space-y-2">
-                      {items.length === 0 ? <p className="text-center text-slate-300 text-xs font-bold py-3">ไม่มีสอน</p> : items.map(({ room: r, slot, entry }) => (
-                        <div key={`${r.id}-${slot.id}`} className="flex items-center gap-3 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2">
-                          <div className="w-32 shrink-0">
-                            <p className="text-xs font-black text-slate-600">{slot.slot_label}</p>
-                            {makeupTimeLines(s, slot, timeDisp, r).map(l => (
-                              <p key={l.label} className="text-[10px] text-slate-400"><span className="opacity-70">{l.label}</span> {l.text}</p>
-                            ))}
-                          </div>
-                          <p className="flex-1 text-sm font-bold text-slate-800 truncate">{(subjectOf(entry) as any)?.name_th ?? "—"}</p>
-                          <span className="text-xs font-black text-teal-700 bg-teal-50 border border-teal-200 rounded-lg px-2 py-0.5 shrink-0">{r.room_name}</span>
-                        </div>
+      {/* ── รายครู (แอดมินเลือกได้ · คนอื่นเห็นเฉพาะของตัวเอง) ── */}
+{mode === "teacher" && (
+  <>
+    {isAdmin ? (
+      <select value={teacherId} onChange={e => setTeacherId(e.target.value)} className={sel + " print:hidden min-w-[240px]"}>
+        <option value="">— เลือกครู —</option>
+        {[...teachers].sort((a, b) => displayName(a).localeCompare(displayName(b), "th")).map(t => <option key={t.id} value={t.id}>{displayName(t)}</option>)}
+      </select>
+    ) : (
+      <div className="bg-indigo-50 border-2 border-indigo-200 rounded-2xl px-4 py-3 flex items-center gap-3 print:hidden">
+        <span className="text-xl">👤</span>
+        <div>
+          <p className="font-black text-indigo-700 text-sm">ตารางสอนชดเชยของคุณ{effTeacher ? ` · ${displayName(effTeacher)}` : ""}</p>
+          <p className="text-xs text-indigo-500 font-bold">แสดงเฉพาะคาบของคุณเท่านั้น</p>
+        </div>
+      </div>
+    )}
+    {!effTeacherId ? (
+      <div className="text-center py-12 text-slate-400 bg-white rounded-2xl border border-slate-200 text-sm font-bold">เลือกครูเพื่อดูตารางสอนชดเชย</div>
+    ) : (
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        {sortedSessions.map(s => {
+          const items = sortedRooms.flatMap(r => getRoomSessionCells(r, s, scopedEntries, timeSlots)
+            .filter(({ entry }) => entry && (entry.teacher_id === effTeacherId || entry.teacher_id_2 === effTeacherId))
+            .map(({ slot, entry }) => ({ room: r, slot, entry: entry! })))
+            .sort((a, b) => a.slot.start_time.localeCompare(b.slot.start_time));
+          return (
+            <div key={s.id} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <SessionHeader s={s} />
+              <div className="p-3 space-y-2">
+                {items.length === 0 ? <p className="text-center text-slate-300 text-xs font-bold py-3">ไม่มีสอน</p> : items.map(({ room: r, slot, entry }) => (
+                  <div key={`${r.id}-${slot.id}`} className="flex items-center gap-3 rounded-xl bg-slate-50 border border-slate-100 px-3 py-2">
+                    <div className="w-32 shrink-0">
+                      <p className="text-xs font-black text-slate-600">{slot.slot_label}</p>
+                      {makeupTimeLines(s, slot, timeDisp, r).map(l => (
+                        <p key={l.label} className="text-[10px] text-slate-400"><span className="opacity-70">{l.label}</span> {l.text}</p>
                       ))}
                     </div>
+                    <p className="flex-1 text-sm font-bold text-slate-800 truncate">{(subjectOf(entry) as any)?.name_th ?? "—"}</p>
+                    <span className="text-xs font-black text-teal-700 bg-teal-50 border border-teal-200 rounded-lg px-2 py-0.5 shrink-0">{r.room_name}</span>
                   </div>
-                );
-              })}
+                ))}
+              </div>
             </div>
-          )}
-        </>
-      )}
+          );
+        })}
+      </div>
+    )}
+  </>
+)}
     </div>
   );
 }
@@ -5228,7 +5243,7 @@ const totalScheduledPeriods = dashEntries.length;
           {viewMode === "makeup" && (
   <MakeupSchedulePanel
   classrooms={classrooms} entries={entries} timeSlots={timeSlots}
-  subjects={subjects} teachers={teachers} isAdmin={isAdmin}
+  subjects={subjects} teachers={teachers} isAdmin={isAdmin} currentUserId={user.id}
 />
 )}
 

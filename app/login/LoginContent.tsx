@@ -5,6 +5,8 @@ import { createClient } from '@/lib/supabase/client'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { toast } from 'sonner'
 
+const DOMAIN = '@khienkhet.ac.th'
+
 export default function LoginContent() {
   const [loading, setLoading] = useState<'email' | 'microsoft' | null>(null)
   const [mounted, setMounted] = useState(false)
@@ -26,24 +28,42 @@ const nextPath =
     if (errorParam) toast.error('เกิดข้อผิดพลาดในการเข้าสู่ระบบ กรุณาลองใหม่อีกครั้ง')
   }, [params])
 
-  const handleEmailLogin = async (e: React.FormEvent) => {
+    const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault()
     setLoading('email')
 
-    if (!email.endsWith('@khienkhet.ac.th')) {
+    // ทำความสะอาด input: ตัดช่องว่าง + ตัวพิมพ์เล็ก
+    const username = email.trim().toLowerCase()
+
+    // ถ้าพิมพ์โดเมนอื่นมา → ไม่อนุญาต
+    if (username.includes('@') && !username.endsWith(DOMAIN)) {
       toast.error('กรุณาใช้อีเมลของโรงเรียน (@khienkhet.ac.th) เท่านั้น')
       setLoading(null)
       return
     }
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    // ถ้าไม่มี @ → เติมโดเมนให้อัตโนมัติ
+    const fullEmail = username.includes('@') ? username : `${username}${DOMAIN}`
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email: fullEmail,
+      password, // ไม่ trim รหัสผ่าน
+    })
 
     if (error) {
-      toast.error(`เข้าสู่ระบบไม่สำเร็จ: ${error.message}`)
+      console.error('login error:', error)
+      const msg =
+        error.message === 'Invalid login credentials'
+          ? 'อีเมลหรือรหัสผ่านไม่ถูกต้อง'
+          : error.message === 'Email not confirmed'
+          ? 'บัญชียังไม่ได้ยืนยันอีเมล กรุณาติดต่อผู้ดูแลระบบ'
+          : error.message
+      toast.error(`เข้าสู่ระบบไม่สำเร็จ: ${msg}`)
       setLoading(null)
     } else {
       toast.success('เข้าสู่ระบบสำเร็จ กำลังนำเข้าสู่ระบบ...')
-      router.push(nextPath)          // เดิมคือ '/dashboard'
+      router.push(nextPath)
+      router.refresh()
     }
   }
 
@@ -111,22 +131,40 @@ const nextPath =
           </p>
 
           <form onSubmit={handleEmailLogin} className="space-y-3.5">
-            <div>
+                        <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">อีเมลบุคลากร</label>
-              <input
-                type="email" value={email} onChange={e => setEmail(e.target.value)}
-                placeholder="ชื่อผู้ใช้@khienkhet.ac.th"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all"
-                disabled={loading !== null} required
-              />
+              <div className="flex items-stretch rounded-xl border border-slate-200 focus-within:ring-2 focus-within:ring-purple-500 focus-within:border-transparent overflow-hidden transition-all">
+                <input
+                  type="text"
+                  inputMode="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoComplete="username"
+                  value={email}
+                  onChange={e => setEmail(e.target.value.replace(/@.*$/, ''))}
+                  placeholder="ชื่อผู้ใช้"
+                  className="flex-1 min-w-0 px-3.5 py-2.5 text-sm focus:outline-none"
+                  disabled={loading !== null}
+                  required
+                />
+                <span className="px-3 flex items-center text-sm text-slate-500 bg-slate-50 border-l border-slate-200 whitespace-nowrap">
+                  @khienkhet.ac.th
+                </span>
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">รหัสผ่าน</label>
               <input
-                type="password" value={password} onChange={e => setPassword(e.target.value)}
+                type="password"
+                autoCapitalize="none"
+                autoComplete="current-password"
+                value={password}
+                onChange={e => setPassword(e.target.value)}
                 placeholder="••••••••"
                 className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-transparent transition-all"
-                disabled={loading !== null} required
+                disabled={loading !== null}
+                required
               />
             </div>
             <button type="submit" disabled={loading !== null}
