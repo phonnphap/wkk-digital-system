@@ -3219,6 +3219,211 @@ function MakeupSettingsModal({ sessions, usingDefaults, onClose, onReload }: {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+// ── ครูที่มีคาบว่าง (Free Teachers) ───────────────────────────────────────────
+// วางฟังก์ชันนี้ใน page.tsx เหนือบรรทัด "// ── Main Page ──" (ไม่ต้อง export)
+// แล้วแก้ในหน้า SchedulePage 4 จุด ตามหัวข้อ "วิธีต่อเข้ากับหน้าหลัก" ท้ายไฟล์
+//
+// สิทธิ์: แอดมิน/ผู้อำนวยการ/รองผู้อำนวยการ (isAdminRole) เห็นครูทุกคน
+//        หน.สายชั้น เห็นเฉพาะครูในสายชั้นของตัวเอง
+//
+// "ว่าง" = ครูไม่มีคาบสอน/ชุมนุมที่ช่วงเวลาทับกับคาบที่เลือก ในวันนั้น
+//          (ตรวจข้ามทุกระดับชั้น เช่น ครูที่สอนทั้ง ป. และ ม. จะนับทุกห้อง)
+// ══════════════════════════════════════════════════════════════════════════════
+function FreeTeachersPanel({ teachers, entries, allClassrooms, timeSlots, clubs, clubPeriods, traineeIds,
+  scopeGradeLevel, gradeLevelName, semester }: {
+  teachers: Teacher[]; entries: TimetableEntry[]; allClassrooms: Classroom[]; timeSlots: TimeSlot[];
+  clubs: Club[]; clubPeriods: ClubPeriod[]; traineeIds: Set<string>;
+  scopeGradeLevel?: string;            // undefined = เห็นทุกคน · มีค่า (รวม "") = จำกัดเฉพาะสายนี้
+  gradeLevelName: (v?: string | null) => string;
+  semester: number;
+}) {
+  const restricted = scopeGradeLevel !== undefined;
+
+  const [day, setDay] = useState(1);
+  const [type, setType] = useState<"kindergarten" | "primary" | "junior" | "senior">("primary");
+  const [periodFilter, setPeriodFilter] = useState("");
+  const [gradeFilter, setGradeFilter] = useState("");
+  const [search, setSearch] = useState("");
+
+  const TYPE_LABELS: Record<string, string> = { kindergarten: "อนุบาล", primary: "ประถม", junior: "ม.1–ม.2", senior: "ม.3–ม.6" };
+  const toMin = (t: string) => { const [h, m] = t.slice(0, 5).split(":").map(Number); return h * 60 + m; };
+
+  const tmpl = SCHEDULE_TEMPLATES.find(t => t.key === type) ?? SCHEDULE_TEMPLATES[1];
+  const periods = tmpl.slots.filter(s => !s.is_break);
+
+  const startOf: Record<string, string> = {};
+  timeSlots.forEach(s => { startOf[s.id] = (s.start_time ?? "").slice(0, 5); });
+  const roomById = new Map(allClassrooms.map(c => [c.id, c]));
+
+  // ── ช่วงเวลาที่ครูแต่ละคน "ไม่ว่าง" ในวันที่เลือก ──
+  type Busy = { s: number; e: number; text: string };
+  const busy = new Map<string, Busy[]>();
+  const pushBusy = (tid: string, s: number, e: number, text: string) => {
+    const a = busy.get(tid) ?? []; a.push({ s, e, text }); busy.set(tid, a);
+  };
+  entries.forEach(e => {
+    if (e.day_of_week !== day) return;
+    const st = startOf[e.time_slot_id];
+    if (!st) return;
+    const room = roomById.get(e.classroom_id);
+    const t = SCHEDULE_TEMPLATES.find(x => x.key === (room?.schedule_type ?? "primary")) ?? SCHEDULE_TEMPLATES[1];
+    const endStr = t.slots.find(s => s.start_time === st)?.end_time
+      ?? timeSlots.find(s => s.id === e.time_slot_id)?.end_time?.slice(0, 5);
+    const s0 = toMin(st);
+    const e0 = endStr ? toMin(endStr) : s0 + 50;
+    // ครูพี่เลี้ยงของนิสิตฝึกสอน ไม่ได้สอนจริงในคาบนั้น → ไม่นับว่าไม่ว่าง
+    const ids = [e.teacher_id, isMentorEntry(e, traineeIds) ? null : e.teacher_id_2].filter(Boolean) as string[];
+    ids.forEach(tid => pushBusy(tid, s0, e0, room?.room_name ?? "—"));
+  });
+  clubs.forEach(c => {
+    const cp = clubPeriods.find(p => p.grade_label === c.grade_label && p.day_of_week === day);
+    if (!cp) return;
+    const t = SCHEDULE_TEMPLATES.find(x => x.key === scheduleTypeForGradeLabel(c.grade_label));
+    const sl = t?.slots.find(s => s.slot_label === cp.slot_label && !s.is_break);
+    if (!sl) return;
+    pushBusy(c.teacher_id, toMin(sl.start_time), toMin(sl.end_time), `ชุมนุม${c.name}`);
+  });
+  const busyAt = (tid: string, p: { start_time: string; end_time: string }) =>
+    (busy.get(tid) ?? []).find(b => toMin(p.start_time) < b.e && b.s < toMin(p.end_time));
+
+  // ── ขอบเขตครูที่ดูได้ ──
+  const scoped = teachers
+    .filter(t => t.is_active !== false)
+    .filter(t => !restricted || (!!scopeGradeLevel && t.grade_level === scopeGradeLevel));
+
+  const gradeOptions = restricted ? [] :
+    ([...new Set(scoped.map(t => t.grade_level).filter(Boolean))] as string[])
+      .sort((a, b) => gradeLevelName(a).localeCompare(gradeLevelName(b), "th", { numeric: true }));
+
+  const q = search.trim().toLowerCase();
+  const rows = scoped
+    .filter(t => !gradeFilter || t.grade_level === gradeFilter)
+    .filter(t => !q || displayName(t).toLowerCase().includes(q))
+    .map(t => {
+      const cells = periods.map(p => ({ p, b: busyAt(t.id, p) }));
+      return { t, cells, freeCount: cells.filter(c => !c.b).length };
+    })
+    .filter(r => !periodFilter || r.cells.some(c => c.p.slot_label === periodFilter && !c.b))
+    .sort((a, b) => b.freeCount - a.freeCount || displayName(a.t).localeCompare(displayName(b.t), "th"));
+
+  const pill = (on: boolean) =>
+    `px-3 py-1.5 rounded-lg text-xs font-black border-2 ${on ? "bg-emerald-600 border-emerald-600 text-white" : "bg-white border-slate-200 text-slate-600"}`;
+  const sel = "bg-white border-2 border-slate-200 rounded-xl px-3 py-2 text-sm font-bold focus:outline-none focus:border-emerald-400";
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-xl font-black text-slate-800">🟢 ครูที่มีคาบว่าง</h2>
+        <p className="text-slate-400 text-sm">
+          เทอม {semester} · {restricted
+            ? `แสดงเฉพาะครูในสาย ${gradeLevelName(scopeGradeLevel)}`
+            : "แสดงครูทุกสายชั้น"}
+        </p>
+      </div>
+
+      {restricted && !scopeGradeLevel && (
+        <div className="bg-amber-50 border-2 border-amber-200 rounded-2xl px-4 py-3 text-amber-700 text-sm font-bold">
+          ⚠️ บัญชีของคุณยังไม่ได้กำหนดสายชั้น จึงไม่มีรายชื่อครูให้แสดง — แจ้งแอดมินเพื่อกำหนดสายชั้น
+        </div>
+      )}
+
+      {/* ── ตัวกรอง ── */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-black text-slate-500 w-16">วัน</span>
+          {DAYS.map((d, i) => (
+            <button key={d} onClick={() => setDay(i + 1)} className={pill(day === i + 1)}>{d}</button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-black text-slate-500 w-16">ตารางเวลา</span>
+          {(["kindergarten", "primary", "junior", "senior"] as const).map(k => (
+            <button key={k} onClick={() => { setType(k); setPeriodFilter(""); }} className={pill(type === k)}>{TYPE_LABELS[k]}</button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-black text-slate-500 w-16">เฉพาะว่าง</span>
+          <select value={periodFilter} onChange={e => setPeriodFilter(e.target.value)} className={sel}>
+            <option value="">— แสดงทุกคน (ดูทั้งตาราง) —</option>
+            {periods.map(p => (
+              <option key={p.slot_label} value={p.slot_label}>
+                ว่าง{p.slot_label} ({p.start_time}–{p.end_time})
+              </option>
+            ))}
+          </select>
+          {!restricted && (
+            <select value={gradeFilter} onChange={e => setGradeFilter(e.target.value)} className={sel}>
+              <option value="">ทุกสายชั้น</option>
+              {gradeOptions.map(g => <option key={g} value={g}>{gradeLevelName(g)}</option>)}
+            </select>
+          )}
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="🔍 ค้นหาชื่อครู"
+            className={sel + " min-w-[180px]"} />
+        </div>
+        <p className="text-[11px] text-slate-400 font-bold">
+          ว่าง = ไม่มีคาบสอนหรือชุมนุมที่เวลาทับกับคาบนั้นในวันนั้น (ตรวจข้ามทุกระดับชั้น เช่น ครูที่สอนทั้ง ป. และ ม.)
+        </p>
+      </div>
+
+      {/* ── ตาราง ── */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between flex-wrap gap-2">
+          <p className="font-black text-slate-700 text-sm">
+            วัน{DAYS[day - 1]} · ตาราง{TYPE_LABELS[type]}
+            {periodFilter && <span className="text-emerald-600"> · ว่าง{periodFilter}</span>}
+          </p>
+          <p className="text-xs font-bold text-slate-400">{rows.length} คน</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="border-collapse w-full" style={{ minWidth: `${220 + periods.length * 110}px` }}>
+            <thead>
+              <tr>
+                <th className="px-3 py-2 bg-slate-50 border-b-2 border-r-2 border-slate-200 text-left text-xs font-black text-slate-500 sticky left-0 z-10 w-56">ครู</th>
+                {periods.map(p => (
+                  <th key={p.slot_label} className="px-2 py-2 bg-slate-50 border-b-2 border-r border-slate-200 text-center">
+                    <div className="text-xs font-black text-slate-700">{p.slot_label}</div>
+                    <div className="text-[10px] font-normal text-slate-400">{p.start_time}–{p.end_time}</div>
+                  </th>
+                ))}
+                <th className="px-2 py-2 bg-emerald-50 border-b-2 border-slate-200 text-center text-xs font-black text-emerald-700">ว่าง (คาบ)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(({ t, cells, freeCount }) => (
+                <tr key={t.id} className="border-b border-slate-100">
+                  <td className="px-3 py-2 border-r-2 border-slate-200 bg-white sticky left-0 z-10">
+                    <p className="text-xs font-black text-slate-700 truncate">{displayNameWithTitle(t)}</p>
+                    {!restricted && <p className="text-[10px] text-slate-400 truncate">สาย {gradeLevelName(t.grade_level)}</p>}
+                  </td>
+                  {cells.map(({ p, b }) => (
+                    <td key={p.slot_label} className="p-1 border-r border-slate-100 text-center">
+                      {b ? (
+                        <div className="rounded-lg bg-slate-100 border border-slate-200 px-1 py-1.5 text-[10px] font-bold text-slate-500 leading-tight">
+                          {b.text}
+                        </div>
+                      ) : (
+                        <div className={`rounded-lg border px-1 py-1.5 text-[11px] font-black
+                          ${periodFilter === p.slot_label ? "bg-emerald-500 border-emerald-500 text-white" : "bg-emerald-50 border-emerald-200 text-emerald-700"}`}>
+                          ว่าง
+                        </div>
+                      )}
+                    </td>
+                  ))}
+                  <td className="px-2 text-center font-black text-emerald-700 bg-emerald-50/50">{freeCount}</td>
+                </tr>
+              ))}
+              {rows.length === 0 && (
+                <tr><td colSpan={periods.length + 2} className="text-center text-slate-400 py-10 text-sm font-bold">ไม่พบครูที่ตรงเงื่อนไข</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 // ── Main Page ─────────────────────────────────────────────────────────────────
 // ══════════════════════════════════════════════════════════════════════════════
 export default function SchedulePage() {
@@ -3239,7 +3444,7 @@ export default function SchedulePage() {
   const [selectedYear,     setSelectedYear]     = useState("");
   const [selectedSemester, setSelectedSemester] = useState<number>(1); 
   const [selectedRoom,     setSelectedRoom]     = useState("");
-  const [viewMode, setViewMode] = useState<"room"|"teacher"|"requests"|"duplicates"|"dashboard"|"gradeSchedule"|"makeup">("room");
+  const [viewMode, setViewMode] = useState<"room"|"teacher"|"requests"|"duplicates"|"dashboard"|"gradeSchedule"|"makeup"|"freeTeachers">("room");
   const [selectedDayDetail, setSelectedDayDetail] = useState<number | null>(null);
   const [showSettings,     setShowSettings]     = useState(false);
   const [allEntriesForCheck, setAllEntriesForCheck] = useState<TimetableEntry[]>([]);
@@ -3797,6 +4002,16 @@ async function linkPreviousSemester(p: {
     );
   }
   return true;
+}
+
+// ★ ครูที่สอนคาบนี้อยู่จริง (รวมนิสิต + ครูพี่เลี้ยง) ต้องไม่มีสิทธิ์ viewer ค้าง
+// ไม่งั้นหน้า Smart Class จะเปิดเช็คชื่อ/คะแนนแบบดูอย่างเดียว
+async function clearViewerAccess(sectionId: string, teacherIds: (string | null | undefined)[]) {
+  const ids = teacherIds.filter(Boolean) as string[];
+  if (!sectionId || ids.length === 0) return;
+  const { error } = await (supabase.from("section_teacher_access") as any)
+    .delete().eq("section_id", sectionId).eq("access_level", "viewer").in("teacher_id", ids);
+  if (error) console.warn("[clearViewerAccess]", error.message);
 }
   // ══════════════════════════════════════════════════════════════════════════
 // ✅ syncSubjectSection — ทำให้ subject_sections ตรงกับ timetable_entries เสมอ
@@ -4465,6 +4680,8 @@ if (sRoom && isYearlyRoom(sRoom)) {
 
   const isAdmin           = isAdminRole(user.role);
 const canManageGradeSchedule = isAdmin || ((user.extra_roles ?? []).includes("grade_head") && !!user.can_arrange_schedule);
+const isGradeHead = user.role === "grade_head" || (user.extra_roles ?? []).includes("grade_head");
+const canViewFreeTeachers = isAdmin || isGradeHead;
 const isApprover        = APPROVER_ROLES.includes(user.role) || isApproverUser(user);
 const gradeHeadOverride = getGradeHeadOverride(user.email);
 const allowedGrades: string[] | undefined =
@@ -4932,6 +5149,12 @@ const totalScheduledPeriods = dashEntries.length;
   className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${viewMode === "makeup" ? "bg-white shadow text-slate-800" : "text-slate-500"}`}>
   📆 สอนชดเชย
 </button>
+{canViewFreeTeachers && (
+  <button onClick={() => setViewMode("freeTeachers")}
+    className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all ${viewMode === "freeTeachers" ? "bg-white shadow text-slate-800" : "text-slate-500"}`}>
+    🟢 ครูคาบว่าง
+  </button>
+)}
               {isAdmin && (
   <button onClick={() => setShowGradeHeadPermission(true)}
     className="px-3 py-2 rounded-xl border-2 border-indigo-200 bg-indigo-50 text-indigo-700 font-black text-sm hover:bg-indigo-100">
@@ -5246,7 +5469,16 @@ const totalScheduledPeriods = dashEntries.length;
   subjects={subjects} teachers={teachers} isAdmin={isAdmin} currentUserId={user.id}
 />
 )}
-
+{viewMode === "freeTeachers" && canViewFreeTeachers && (
+  <FreeTeachersPanel
+    teachers={teachers}
+    entries={filterEntriesBySemester(entries, allClassrooms, selectedSemester, academicYearsRaw)}
+    allClassrooms={allClassrooms} timeSlots={timeSlots}
+    clubs={clubs} clubPeriods={clubPeriods} traineeIds={traineeIds}
+    scopeGradeLevel={isAdmin ? undefined : (user.grade_level ?? "")}
+    gradeLevelName={gradeLevelName} semester={selectedSemester}
+  />
+)}
           {viewMode === "room" && !selectedClassroom && (
             <div className="flex items-center justify-center h-full text-slate-400">
               <div className="text-center"><p className="text-4xl mb-3">🏫</p><p className="font-bold">เลือกห้องเรียนจากเมนูซ้าย</p></div>

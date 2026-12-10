@@ -2948,17 +2948,40 @@ const [{ data: subj }, { data: room }] = await Promise.all([
   (async () => {
     if (!sectionId || !currentUserId) return;
     const { data: sec } = await supabase.from("subject_sections")
-      .select("teacher_id, co_teacher_id, previous_section_id").eq("id", sectionId).maybeSingle();
+      .select("teacher_id, co_teacher_id, previous_section_id, subject_id, classroom_id")
+      .eq("id", sectionId).maybeSingle();
     setPreviousSectionId(sec?.previous_section_id ?? null);
-    const owner = sec?.teacher_id === currentUserId || sec?.co_teacher_id === currentUserId;
-    setIsOwner(owner);
-    if (!owner) {
-      const { data: acc } = await supabase.from("section_teacher_access")
-        .select("id").eq("section_id", sectionId).eq("teacher_id", currentUserId).maybeSingle();
-      setIsViewer(!!acc);
+
+    // 1) เป็นครูหลัก/ครูร่วมของ section
+    let owner = sec?.teacher_id === currentUserId || sec?.co_teacher_id === currentUserId;
+
+    // 2) ★ ไม่อยู่ใน section แต่มีชื่อในตารางสอนของวิชา+ห้องนี้ (รวมครูพี่เลี้ยง = teacher_id_2)
+    //    เช็คห้องเดียวกันทุกเทอม (ห้อง อ./ป. ใช้ section ของเทอม 1 ทั้งปี)
+    if (!owner && sec?.classroom_id) {
+      const { data: room } = await supabase.from("classrooms")
+        .select("grade_group, room_name").eq("id", sec.classroom_id).maybeSingle();
+      let roomIds = [sec.classroom_id];
+      if (room?.room_name) {
+        const { data: sibs } = await supabase.from("classrooms").select("id")
+          .eq("grade_group", room.grade_group ?? "").eq("room_name", room.room_name);
+        roomIds = [...new Set([...roomIds, ...(sibs ?? []).map((r: any) => r.id)])];
+      }
+      const { data: te } = await supabase.from("timetable_entries").select("id")
+        .eq("subject_id", sec.subject_id ?? subjectId).in("classroom_id", roomIds)
+        .or(`teacher_id.eq.${currentUserId},teacher_id_2.eq.${currentUserId}`).limit(1);
+      owner = !!te && te.length > 0;
     }
+
+    setIsOwner(owner);
+    if (owner) { setIsViewer(false); return; }
+
+    // 3) ดูอย่างเดียว เฉพาะคนที่ได้สิทธิ์ viewer จริง (ครูเทอมก่อน)
+    const { data: acc } = await supabase.from("section_teacher_access")
+      .select("id").eq("section_id", sectionId).eq("teacher_id", currentUserId)
+      .eq("access_level", "viewer").maybeSingle();
+    setIsViewer(!!acc);
   })();
-}, [sectionId, currentUserId]);
+}, [sectionId, currentUserId, subjectId]);
 
   // แอดมิน/ผู้บริหาร ไม่มีแท็บล่าง เลยต้อง default ไปที่ "ข้อมูลเช็กชื่อ" เสมอ
   useEffect(() => {
