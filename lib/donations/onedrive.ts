@@ -5,11 +5,11 @@ const owner = () => encodeURIComponent(process.env.ONEDRIVE_USER ?? "general@khi
 let cached = { token: "", until: 0 };
 async function token() {
   if (Date.now() < cached.until) return cached.token;
-  const res = await fetch(`https://login.microsoftonline.com/${process.env.MS_TENANT_ID}/oauth2/v2.0/token`, {
+  const res = await fetch(`https://login.microsoftonline.com/${process.env.MICROSOFT_TENANT_ID}/oauth2/v2.0/token`, {
     method: "POST",
     body: new URLSearchParams({
-      client_id: process.env.MS_CLIENT_ID!,
-      client_secret: process.env.MS_CLIENT_SECRET!,
+      client_id: process.env.MICROSOFT_CLIENT_ID!,
+      client_secret: process.env.MICROSOFT_CLIENT_SECRET!,
       scope: "https://graph.microsoft.com/.default",
       grant_type: "client_credentials",
     }),
