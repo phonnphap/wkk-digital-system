@@ -4,6 +4,8 @@ import {
   FolderOpen, Trophy, Calendar, RefreshCw, Users, LogOut, Settings, User,
   GraduationCap, UploadCloud, MapPin, Boxes,
   ClipboardList,
+  DoorOpen,
+  HeartHandshake,
 } from "lucide-react";
 
 export type ItemStatus = "live" | "beta" | "wip" | undefined;
@@ -52,12 +54,19 @@ export const MENU_GROUPS: MenuGroup[] = [
     title: "สนับสนุนและยานพาหนะ",
     items: [
       { name: "รายงานเวรประจำวัน", path: "/duty-report", icon: <Calendar className={ic} />, status: "live" },
-      //{ name: "จองรถ & ห้องประชุม", path: "/booking", icon: <Car className={ic} /> },
+      { name: "จองห้องประชุม", path: "/room-booking", icon: <DoorOpen className={ic} />, status: "live" },
+      { name: "จองรถราชการ", path: "/vehicle-booking", icon: <Car className={ic} />, status: "live" },
       //{ name: "ยืม-คืน อุปกรณ์ ICT", path: "/ict-borrow", icon: <Monitor className={ic} />, status: "wip" },
       { name: "แจ้งซ่อม (Helpdesk)", path: "/repair", icon: <Wrench className={ic} />, status: "beta" },
-      //{ name: "ทะเบียนครุภัณฑ์" , path: "/assets", icon: <Boxes className="w-6 h-6" />, status: "beta"},
+      { name: "ทะเบียนครุภัณฑ์" , path: "/assets", icon: <Boxes className="w-6 h-6" />, status: "live" },
       { name: "แผนผังโรงเรียน 3D", path: "/map3d", icon: <MapPin className={ic} />, status: "beta" },
     ],
+  },
+  {
+  title: "🎉 กิจกรรมวันเด็กแห่งชาติ",
+  items: [
+    { name: "บริจาคเงินวันเด็ก", path: "/donations", icon: <HeartHandshake className="w-6 h-6" />, status: "live" },
+    ]
   },
   {
       title: "🎓 งานรับนักเรียน",
