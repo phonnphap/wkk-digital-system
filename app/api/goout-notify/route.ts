@@ -17,12 +17,35 @@ const name = (u: any) => `${u?.title ?? ""}${u?.first_name ?? ""} ${u?.last_name
 const thDate = (d: string) =>
   new Date(d).toLocaleDateString("th-TH", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Bangkok" });
 
-async function postToFlow(payload: any) {
-  const url = process.env.TEAMS_GOOUT_WEBHOOK_URL
-  ?? process.env.POWER_AUTOMATE_GOOUT_URL
-  ?? process.env.TEAMS_LEAVE_WEBHOOK_URL;
-if (!url) throw new Error("TEAMS_GOOUT_WEBHOOK_URL is not set");
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://system.khienkhet.ac.th";
+
+// ส่งเข้า flow ลาเดิม: 1 ข้อความ/คน, key ขึ้นต้น goout: เพื่อไม่ชนกับ leave:
+async function postToFlow(opts: { outId: string; event: string; recipients: string[]; title: string; message: string }) {
+  const url = process.env.TEAMS_GOOUT_WEBHOOK_URL ?? process.env.TEAMS_LEAVE_WEBHOOK_URL;
+  if (!url) throw new Error("TEAMS_GOOUT_WEBHOOK_URL is not set");
+
+  const card = {
+    $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+    type: "AdaptiveCard", version: "1.4",
+    msteams: { width: "Full" },
+    body: [
+      { type: "TextBlock", text: "ขออนุญาตออกนอกโรงเรียน · โรงเรียนวัดเขียนเขต", size: "Small", weight: "Bolder", isSubtle: true, wrap: true },
+      { type: "TextBlock", text: opts.title, weight: "Bolder", size: "Large", wrap: true },
+      { type: "TextBlock", text: opts.message.replace(/<br>/g, "\n\n"), wrap: true },
+    ],
+    actions: [{ type: "Action.OpenUrl", title: "เปิดในระบบ", url: `${SITE}/goout` }],
+  };
+
+  const messages = opts.recipients.map(email => ({
+    // key ไม่ซ้ำต่อ event เพื่อให้โพสต์การ์ดใหม่ทุกครั้ง (ไม่ไปอัปเดตการ์ดเก่า)
+    key: `goout:${opts.outId}:${opts.event}:${email.toLowerCase()}:${Date.now()}`,
+    recipient: email,
+    card,
+    notify: false,
+    notifyText: "",
+  }));
+
+  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages }) });
   if (!res.ok) throw new Error(`flow HTTP ${res.status}: ${await res.text().catch(() => "")}`);
 }
 
@@ -34,7 +57,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json().catch(() => ({}));
     if (body.event === "ping") {
       if (req.headers.get("x-cron-secret") !== process.env.CRON_SECRET) return NextResponse.json({ ok: false }, { status: 401 });
-      await postToFlow({ event: "ping", recipients: [], title: "", message: "" });
+      await postToFlow({ outId: "ping", event: "ping", recipients: [], title: "", message: "" });
       return NextResponse.json({ ok: true });
     }
 
@@ -85,7 +108,7 @@ export async function POST(req: NextRequest) {
       default: return NextResponse.json({ ok: false, error: "bad event" }, { status: 400 });
     }
     recipients = Array.from(new Set(recipients.filter(Boolean))) as string[];
-    if (recipients.length) await postToFlow({ event, recipients, title, message });
+    if (recipients.length) await postToFlow({ outId: r.id, event, recipients, title, message });
     return NextResponse.json({ ok: true, sent: recipients.length });
   } catch (e: any) {
     console.error("[goout-notify]", e);

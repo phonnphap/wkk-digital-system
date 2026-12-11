@@ -59,7 +59,6 @@ export default function DonationPage() {
   const [editing, setEditing] = useState<Donation | null>(null);
   const [room, setRoom] = useState("");
   const [name, setName] = useState("");
-  const [newStudent, setNewStudent] = useState("");
   const [kind, setKind] = useState<Kind>("transfer");
   const [amount, setAmount] = useState("");
   const [gift, setGift] = useState("");
@@ -242,7 +241,7 @@ export default function DonationPage() {
   if (!me) return (
     <div className="p-8 text-center text-slate-500">
       <p>{loadError || "กำลังโหลด..."}</p>
-      {loadError && <a className="mt-3 inline-block underline" href="/login?next=/donations">ไปหน้าเข้าสู่ระบบ</a>}
+      {loadError === "กรุณาเข้าสู่ระบบ" && <a className="mt-3 inline-block underline" href="/login?next=/donations">ไปหน้าเข้าสู่ระบบ</a>}
     </div>
   );
 
@@ -277,17 +276,6 @@ export default function DonationPage() {
             </select>
             <input className={input} placeholder="ชื่อที่จะแสดงในภาพ (แก้ เพิ่ม ลบคำได้) *" value={name}
               onChange={e => setName(e.target.value)} onBlur={() => setName(n => normalizeName(n))} />
-
-            <details className="rounded-2xl bg-white p-3 ring-1 ring-slate-200">
-              <summary className="cursor-pointer">➕ ไม่มีชื่อในรายการ? เพิ่มชื่อนักเรียน</summary>
-              <div className="mt-2 flex gap-2">
-                <input className={input} placeholder="เช่น ด.ช.มานะ ใจดี" value={newStudent} onChange={e => setNewStudent(e.target.value)} />
-                <button disabled={busy} className={chip} onClick={async () => {
-                  const j = await act({ action: "addStudent", room, name: newStudent }, "✅ เพิ่มชื่อแล้ว");
-                  if (j.ok) { setName(j.name); setNewStudent(""); }
-                }}>เพิ่ม</button>
-              </div>
-            </details>
 
             <div className="grid grid-cols-3 gap-2">
               {([["transfer", "เงินโอน"], ["cash", "เงินสด"], ["gift", "ของขวัญ"]] as const).map(([k, label]) => (
