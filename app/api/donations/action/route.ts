@@ -47,6 +47,22 @@ export async function POST(req: Request) {
     return error ? fail(error.message, 500) : Response.json({ ok: true });
   }
 
+  // กด "โพสต์แล้ว" ทีละรายการหรือหลายรายการ
+  if (b.action === "posted") {
+    if (!me.manager) return fail("เฉพาะผู้ดูแล", 403);
+    const ids: string[] = Array.isArray(b.ids) ? b.ids : [b.id];
+    const at = b.value ? new Date().toISOString() : null;
+    for (let i = 0; i < ids.length; i += 100) {
+      let q = db().from("donations")
+        .update(at ? { posted_at: at, posted_by: me.email } : { posted_at: null, posted_by: null, fb_post_id: null })
+        .in("id", ids.slice(i, i + 100)).is("deleted_at", null);
+      if (at) q = q.is("posted_at", null);
+      const { error } = await q;
+      if (error) return fail(error.message, 500);
+    }
+    return Response.json({ ok: true });
+  }
+
   const { data: row } = await db().from("donations").select("*").eq("id", b.id).is("deleted_at", null).maybeSingle();
   if (!row) return fail("ไม่พบรายการ", 404);
 
@@ -58,13 +74,10 @@ export async function POST(req: Request) {
     return error ? fail(error.message, 500) : Response.json({ ok: true });
   }
 
-  if (b.action === "posted" || b.action === "money") {
+  if (b.action === "money") {
     if (!me.manager) return fail("เฉพาะผู้ดูแล", 403);
     const at = b.value ? new Date().toISOString() : null;
-    const patch = b.action === "posted"
-      ? { posted_at: at, posted_by: at ? me.email : null }
-      : { money_confirmed_at: at, money_confirmed_by: at ? me.email : null };
-    const { error } = await db().from("donations").update(patch).eq("id", row.id);
+    const { error } = await db().from("donations").update({ money_confirmed_at: at, money_confirmed_by: at ? me.email : null }).eq("id", row.id);
     return error ? fail(error.message, 500) : Response.json({ ok: true });
   }
 

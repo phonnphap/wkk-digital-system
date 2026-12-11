@@ -6,12 +6,21 @@ import { Mitr } from "next/font/google";
 import jsQR from "jsqr";
 import { call } from "@/lib/donations/client";
 import { drawCard } from "@/lib/donations/card";
+import { bangkokDay, buildExcel } from "@/lib/donations/excel";
 import { baht, Donation, giftLine, Kind, Me, MIN_AMOUNT, normalizeName, SUFFIX } from "@/lib/donations/shared";
 
 const font = Mitr({ subsets: ["thai", "latin"], weight: ["400", "600"] });
 const TEMPLATE_SRC = "/templates/donation.png"; // ⚙️ เปลี่ยนให้ตรงชื่อไฟล์พื้นเปล่าในโฟลเดอร์
 const input = "w-full rounded-2xl border-2 border-slate-200 bg-white px-4 py-3";
-const chip = "rounded-xl px-3 py-1.5 text-sm font-semibold ring-1 ring-slate-200";
+const chip = "rounded-xl px-3 py-1.5 text-sm font-semibold ring-1 ring-slate-200 disabled:opacity-40";
+const MAX_POST = 10;
+
+function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 async function toJpeg(src: Blob, max: number): Promise<Blob> {
   const bmp = await createImageBitmap(src);
@@ -68,6 +77,7 @@ export default function DonationPage() {
   const [msg, setMsg] = useState("");
   const [search, setSearch] = useState("");
   const [onlyUnposted, setOnlyUnposted] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [fileKey, setFileKey] = useState(0);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const captionDirty = useRef(false);
@@ -186,19 +196,62 @@ export default function DonationPage() {
   async function openFile(d: Donation, file: "image" | "slip") {
     const r = await call(`/api/donations/action?id=${d.id}&file=${file}`);
     if (!r.ok) return setMsg("❌ เปิดไฟล์ไม่ได้");
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = file === "image" ? d.file_name : `สลิป_${d.file_name.replace(".png", ".jpg")}`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveBlob(await r.blob(), file === "image" ? d.file_name : `สลิป_${d.file_name.replace(".png", ".jpg")}`);
   }
 
-  if (!me) return <p className="p-8 text-center text-slate-500">{loadError || "กำลังโหลด..."}</p>;
+  async function downloadMany(list: Donation[]) {
+    setBusy(true);
+    try {
+      const JSZip = (await import("jszip")).default;
+      const zip = new JSZip();
+      const failed: string[] = [];
+      for (let i = 0; i < list.length; i += 4) {
+        setMsg(`⏳ กำลังดาวน์โหลด ${Math.min(i + 4, list.length)}/${list.length}`);
+        await Promise.all(list.slice(i, i + 4).map(async d => {
+          const name = `${bangkokDay(d.created_at)}_${d.file_name}`; // ใส่วันที่ กันชื่อชนกัน
+          const r = await call(`/api/donations/action?id=${d.id}&file=image`).catch(() => null);
+          if (r?.ok) zip.file(name, await r.blob()); else failed.push(name);
+        }));
+      }
+      if (failed.length < list.length) saveBlob(await zip.generateAsync({ type: "blob" }), "ภาพขอบคุณวันเด็ก.zip");
+      setMsg(failed.length ? `⚠️ ดาวน์โหลดไม่ได้: ${failed.join(", ")}` : `✅ ดาวน์โหลดแล้ว ${list.length} รูป`);
+    } catch { setMsg("❌ ดาวน์โหลดไม่สำเร็จ"); }
+    setBusy(false);
+  }
+
+  async function postToPage(list: Donation[]) {
+    if (captionDirty.current) return setMsg("⚠️ ข้อความโพสต์ยังไม่ได้บันทึก กรุณาบันทึกหรือรีเฟรชก่อน");
+    const unpaid = list.filter(d => d.kind !== "gift" && !d.money_confirmed_at).length;
+    if (!window.confirm(
+      `โพสต์ ${list.length} รูปลงเพจเป็น 1 โพสต์ เผยแพร่สาธารณะทันที\n` +
+      list.map(d => `• ${d.display_name}`).join("\n") +
+      (unpaid ? `\n\n⚠️ มี ${unpaid} รายการที่ยังไม่ยืนยันเงิน` : "") +
+      `\n\nข้อความ:\n${caption}`)) return;
+    setBusy(true); setMsg("⏳ กำลังโพสต์ลงเพจ...");
+    try {
+      const j = await (await call("/api/donations/facebook", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: list.map(d => d.id) }),
+      })).json();
+      if (j.ok) { setSelected(new Set()); setMsg(`✅ โพสต์ลงเพจแล้ว ${j.warning}`); }
+      else setMsg("❌ " + j.error);
+    } catch { setMsg("❌ ไม่ทราบผลการโพสต์ กรุณาตรวจในเพจก่อนกดซ้ำ"); }
+    await load();
+    setBusy(false);
+  }
+
+  if (!me) return (
+    <div className="p-8 text-center text-slate-500">
+      <p>{loadError || "กำลังโหลด..."}</p>
+      {loadError && <a className="mt-3 inline-block underline" href="/login?next=/donations">ไปหน้าเข้าสู่ระบบ</a>}
+    </div>
+  );
 
   const shown = items.filter(d =>
     (!onlyUnposted || !d.posted_at) &&
     `${d.display_name} ${d.room} ${d.file_name} ${d.created_by_name}`.includes(search.trim()));
+  const picked = shown.filter(d => selected.has(d.id)); // ทำเฉพาะรายการที่มองเห็นและติ๊กไว้
+  const allPicked = shown.length > 0 && picked.length === shown.length;
+  const toggle = (id: string) => setSelected(s => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n; });
   const totalMoney = items.reduce((s, d) => s + Number(d.amount ?? 0), 0);
 
   return (
@@ -206,7 +259,7 @@ export default function DonationPage() {
       <div className="mx-auto max-w-6xl space-y-6">
         <h1 className="text-2xl font-semibold">🎁 ภาพขอบคุณวันเด็ก <span className="text-sm text-slate-400">{me.name}</span></h1>
         {msg && <p className="sticky top-2 z-10 rounded-2xl bg-yellow-100 p-3 font-semibold">{msg}</p>}
-        {!me.rooms.length && <p className="rounded-2xl bg-rose-100 p-3">ยังไม่ได้กำหนดชั้นให้บัญชีนี้ กรุณาแจ้งแอดมิน</p>}
+        {!me.rooms.length && <p className="rounded-2xl bg-rose-100 p-3">ไม่พบห้องประจำชั้นของบัญชีนี้ในระบบ กรุณาแจ้งแอดมิน</p>}
 
         <div className="grid gap-6 lg:grid-cols-2">
           <div className="space-y-3">
@@ -300,11 +353,29 @@ export default function DonationPage() {
             <input className="rounded-xl border px-3 py-2" placeholder="ค้นหาชื่อ ชั้น ไฟล์ ครู" value={search} onChange={e => setSearch(e.target.value)} />
             <label className="text-sm"><input type="checkbox" checked={onlyUnposted} onChange={e => setOnlyUnposted(e.target.checked)} /> เฉพาะที่ยังไม่โพสต์</label>
             <button className={chip} onClick={load}>รีเฟรช</button>
+            {me.manager && <button className={chip} disabled={!items.length} onClick={() =>
+              buildExcel(items).then(b => saveBlob(b, `สรุปยอดวันเด็ก_${bangkokDay(new Date().toISOString())}.xlsx`)).catch(() => setMsg("❌ สร้าง Excel ไม่สำเร็จ"))
+            }>📊 ส่งออก Excel</button>}
           </div>
+          {picked.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-indigo-50 p-3">
+              <b>เลือกแล้ว {picked.length} รายการ</b>
+              <button className={chip} disabled={busy} onClick={() => downloadMany(picked)}>⬇️ ดาวน์โหลดรูป (.zip)</button>
+              {me.manager && <button className={chip} disabled={busy || picked.every(d => d.posted_at)} onClick={() => {
+                const ids = picked.filter(d => !d.posted_at).map(d => d.id);
+                if (window.confirm(`ทำเครื่องหมาย "โพสต์แล้ว" ${ids.length} รายการ?`)) act({ action: "posted", ids, value: true }, "✅ บันทึกสถานะแล้ว");
+              }}>✅ โพสต์แล้ว</button>}
+              {me.manager && <button className={`${chip} bg-blue-600 text-white`} disabled={busy || picked.length > MAX_POST || picked.some(d => d.posted_at)}
+                onClick={() => postToPage(picked)}>📣 โพสต์ลงเพจ</button>}
+              {me.manager && (picked.length > MAX_POST || picked.some(d => d.posted_at)) &&
+                <span className="text-sm text-slate-500">โพสต์ลงเพจได้ครั้งละไม่เกิน {MAX_POST} รายการที่ยังไม่โพสต์</span>}
+              <button className="text-sm underline" onClick={() => setSelected(new Set())}>ยกเลิกการเลือก</button>
+            </div>
+          )}
           <div className="overflow-x-auto rounded-2xl bg-white ring-1 ring-slate-200">
             <table className="w-full min-w-[900px] text-sm">
               <thead className="bg-slate-100 text-left">
-                <tr>{["ไฟล์ใน OneDrive", "ชื่อในภาพ", "ชั้น", "รายการ", "ครูผู้บันทึก", "สถานะ", "จัดการ"].map(h => <th key={h} className="p-3">{h}</th>)}</tr>
+                <tr><th className="p-3"><input type="checkbox" aria-label="เลือกทั้งหมด" checked={allPicked} onChange={() => setSelected(allPicked ? new Set() : new Set(shown.map(d => d.id)))} /></th>{["ไฟล์ใน OneDrive", "ชื่อในภาพ", "ชั้น", "รายการ", "ครูผู้บันทึก", "สถานะ", "จัดการ"].map(h => <th key={h} className="p-3">{h}</th>)}</tr>
               </thead>
               <tbody>
                 {shown.map(d => {
@@ -312,6 +383,7 @@ export default function DonationPage() {
                   const day = new Date(d.created_at).toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
                   return (
                     <tr key={d.id} className={`border-t align-top ${d.posted_at ? "bg-green-50" : ""}`}>
+                      <td className="p-3"><input type="checkbox" aria-label={`เลือก ${d.file_name}`} checked={selected.has(d.id)} onChange={() => toggle(d.id)} /></td>
                       <td className="p-3"><button className="text-indigo-600 underline" onClick={() => openFile(d, "image")}>{d.file_name}</button><div className="text-xs text-slate-400">{day}</div></td>
                       <td className="p-3">{d.display_name}</td>
                       <td className="p-3">{d.room}</td>
@@ -319,21 +391,25 @@ export default function DonationPage() {
                       <td className="p-3">{d.created_by_name}</td>
                       <td className="p-3">
                         <div>{d.posted_at ? "✅ โพสต์แล้ว" : "ยังไม่โพสต์"}</div>
+                        {d.fb_post_id && <a className="text-blue-600 underline" target="_blank" rel="noreferrer" href={`https://www.facebook.com/${d.fb_post_id}`}>ดูโพสต์</a>}
                         {d.kind !== "gift" && <div>{d.money_confirmed_at ? "💰 เงินครบ" : "⏳ รอตรวจเงิน"}</div>}
                       </td>
                       <td className="space-x-1 space-y-1 p-3">
-                        {me.manager && <button disabled={busy} className={chip} onClick={() => act({ action: "posted", id: d.id, value: !d.posted_at })}>{d.posted_at ? "ยกเลิกโพสต์แล้ว" : "โพสต์แล้ว"}</button>}
+                        {me.manager && <button disabled={busy} className={chip} onClick={() => {
+                          if (d.fb_post_id && !window.confirm("รายการนี้โพสต์ลงเพจแล้ว การยกเลิกสถานะไม่ได้ลบโพสต์ และอาจทำให้โพสต์ซ้ำ ยืนยันไหม?")) return;
+                          act({ action: "posted", id: d.id, value: !d.posted_at });
+                        }}>{d.posted_at ? "ยกเลิกโพสต์แล้ว" : "โพสต์แล้ว"}</button>}
                         {me.manager && d.kind !== "gift" && <button disabled={busy} className={chip} onClick={() => act({ action: "money", id: d.id, value: !d.money_confirmed_at })}>{d.money_confirmed_at ? "ยกเลิกเงินครบ" : "ยืนยันเงิน"}</button>}
                         {d.has_slip && canEdit && <button className={chip} onClick={() => openFile(d, "slip")}>สลิป</button>}
                         {canEdit && <button disabled={busy} className={chip} onClick={() => startEdit(d)}>แก้ไข</button>}
                         {canEdit && <button disabled={busy} className={`${chip} text-rose-600`} onClick={() => {
-                          if (window.confirm(`ลบ ${d.display_name} และไฟล์ ${d.file_name}?`)) act({ action: "delete", id: d.id }, "🗑️ ลบแล้ว");
+                          if (window.confirm(`ลบ ${d.display_name} และไฟล์ ${d.file_name}?${d.posted_at ? "\n⚠️ โพสต์ในเพจจะไม่ถูกลบ ต้องลบเอง" : ""}`)) act({ action: "delete", id: d.id }, "🗑️ ลบแล้ว");
                         }}>ลบ</button>}
                       </td>
                     </tr>
                   );
                 })}
-                {!shown.length && <tr><td colSpan={7} className="p-6 text-center text-slate-400">ยังไม่มีรายการ</td></tr>}
+                {!shown.length && <tr><td colSpan={8} className="p-6 text-center text-slate-400">ยังไม่มีรายการ</td></tr>}
               </tbody>
             </table>
           </div>

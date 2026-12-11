@@ -1,5 +1,5 @@
 // path: app/api/donations/route.ts — รายการทั้งหมด + บันทึกใหม่/แก้ไข
-import { db, fail, getMe, publicColumns, toPublic } from "@/lib/donations/server";
+import { db, fail, getMe, getStudents, publicColumns, toPublic } from "@/lib/donations/server";
 import { remove, upload } from "@/lib/donations/onedrive";
 import { Kind, MIN_AMOUNT, nameKey, normalizeName } from "@/lib/donations/shared";
 
@@ -18,13 +18,15 @@ async function all(query: (from: number, to: number) => PromiseLike<{ data: any[
 }
 
 export async function GET(req: Request) {
-  const me = await getMe(req);
+  let me;
+  try { me = await getMe(req); }
+  catch (e: any) { return fail(e.message, 500); } // แสดงสาเหตุจริงบนหน้าเว็บ
   if (!me) return fail("กรุณาเข้าสู่ระบบ", 401);
 
   try {
     const [list, students, setting] = await Promise.all([
       all((a, b) => db().from("donations").select(publicColumns).is("deleted_at", null).order("created_at", { ascending: false }).order("id").range(a, b)),
-      all((a, b) => db().from("donation_students").select("room, full_name").in("room", me.rooms).order("full_name").order("room").range(a, b)),
+      getStudents(me),
       db().from("donation_settings").select("value").eq("key", "caption").maybeSingle(),
     ]);
     return Response.json({ ok: true, me, items: list.map(toPublic), students, caption: setting.data?.value ?? "" });

@@ -16,6 +16,7 @@ export type Donation = {
   created_by_name: string;
   created_at: string;
   posted_at: string | null;
+  fb_post_id: string | null;
   money_confirmed_at: string | null;
   has_photo: boolean;
   has_slip: boolean;
