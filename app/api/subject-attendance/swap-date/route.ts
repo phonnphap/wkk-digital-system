@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 // สมมติว่ามี server-side supabase client แบบเดียวกับที่ใช้ในเราท์อื่น ๆ ของโปรเจกต์
 // ปรับ path ให้ตรงกับของจริง เช่น "@/lib/supabase/server"
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 const REASONS = ["makeup", "emergency", "other"] as const;
 type Reason = (typeof REASONS)[number];
@@ -35,7 +35,7 @@ export async function POST(req: NextRequest) {
 
     const finalReason: Reason = REASONS.includes(reason) ? reason : "other";
 
-    const supabase = await createClient();
+    const supabase = createAdminClient();
 
     const { data, error } = await supabase
       .from("class_reschedules")
@@ -81,7 +81,7 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const supabase = await createClient();
+    const supabase = createAdminClient();
     let query = supabase
       .from("class_reschedules")
       .select("*")
@@ -114,7 +114,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "กรุณาระบุ id" }, { status: 400 });
     }
 
-    const supabase = await createClient();
+    const supabase = createAdminClient();
     const { error } = await supabase.from("class_reschedules").delete().eq("id", id);
     if (error) throw error;
 

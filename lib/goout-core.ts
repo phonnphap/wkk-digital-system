@@ -470,17 +470,30 @@ export async function sendMail(to: string[], subject: string, html: string) {
   } catch (e) { console.warn("[goout sendMail]", e); }
 }
 
-export async function pushOutTeams(sb: SB, outId: string, event: "submitted" | "edited" | "approved" | "rejected" | "substituted" | "cancelled", extra?: any): Promise<boolean> {
+export async function pushOutTeams(
+  sb: SB, outId: string,
+  event: "submitted" | "edited" | "approved" | "rejected" | "substituted" | "cancelled",
+  extra?: any
+): Promise<boolean> {
   try {
     const { data: { session } } = await sb.auth.getSession();
-    if (!session) return false;
+    if (!session) { console.warn("[pushOutTeams] no session"); return false; }
     const res = await fetch("/api/goout-notify", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
       body: JSON.stringify({ outId, event, ...extra }),
     });
-    return res.ok;
-  } catch (e) { console.warn("[pushOutTeams]", e); return false; }
+    const body = await res.json().catch(() => null);
+    if (!res.ok || body?.ok === false) {
+      console.error("[pushOutTeams] FAILED", event, res.status, body);
+      return false;
+    }
+    console.info("[pushOutTeams] ok", event, body);
+    return true;
+  } catch (e) {
+    console.error("[pushOutTeams] exception", e);
+    return false;
+  }
 }
 
 function mailHtml(c1: string, c2: string, title: string, rows: [string, string][], note?: string) {
