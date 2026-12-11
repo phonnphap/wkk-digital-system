@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 import {
   LayoutDashboard, UserCheck, CalendarDays, FileText,
   Wrench, Car, Monitor, FolderOpen, FileEdit, Trophy, Calendar, RefreshCw, Users, LogOut, Bell, Settings, ClipboardList,
-  User,GraduationCap,UploadCloud, MapPin, Boxes, DoorOpen   // ★ เพิ่มบรรทัดนี้
+  User,GraduationCap,UploadCloud, MapPin, Boxes, DoorOpen, HeartHandshake   // ★ เพิ่มบรรทัดนี้
 } from "lucide-react";
 
 // ══════════════════════════════════════════════════════════
@@ -673,14 +673,26 @@ function StatusBadge({ status }: { status: ItemStatus }) {
       title: "🛠️ ระบบสนับสนุนและยานพาหนะ",
       items: [
         { name: "รายงานเวรประจำวัน", icon: <Calendar className="w-6 h-6" />, color: "bg-orange-500", path: "/duty-report", status: "live"  as ItemStatus },
-        { name: "จองห้องประชุม", icon: <DoorOpen className="w-6 h-6" />, color: "bg-indigo-600", path: "/room-booking", status: "beta" as ItemStatus },
-{ name: "จองรถราชการ", icon: <Car className="w-6 h-6" />, color: "bg-blue-600", path: "/vehicle-booking", status: "beta" as ItemStatus },
+        { name: "จองห้องประชุม", icon: <DoorOpen className="w-6 h-6" />, color: "bg-indigo-600", path: "/room-booking", status: "live" as ItemStatus },
+{ name: "จองรถราชการ", icon: <Car className="w-6 h-6" />, color: "bg-blue-600", path: "/vehicle-booking", status: "live" as ItemStatus },
         { name: "ยืม-คืน อุปกรณ์ ICT", icon: <Monitor className="w-6 h-6" />, color: "bg-sky-600", path: "/ict-borrow", status: "wip"  as ItemStatus },
         { name: "แจ้งซ่อม (Helpdesk)", icon: <Wrench className="w-6 h-6" />, color: "bg-rose-600", path: "/repair", status: "live"  as ItemStatus },
-        { name: "ทะเบียนครุภัณฑ์", icon: <Boxes className="w-6 h-6" />, color: "bg-lime-600", path: "/assets", status: "beta" as ItemStatus },
+        { name: "ทะเบียนครุภัณฑ์", icon: <Boxes className="w-6 h-6" />, color: "bg-lime-600", path: "/assets", status: "live" as ItemStatus },
         { name: "แผนผังโรงเรียน 3D", icon: <MapPin className="w-6 h-6" />, color: "bg-emerald-600", path: "/map3d", status: "beta" as ItemStatus },
       ]
     },
+    {
+  title: "🎉 กิจกรรมวันเด็กแห่งชาติ",
+  items: [
+    { 
+      name: "บริจาคเงินวันเด็ก", 
+      icon: <HeartHandshake className="w-6 h-6" />, // หรือ Gift
+      color: "bg-pink-500", 
+      path: "/donations", 
+      status: "live" as ItemStatus 
+    },
+  ]
+},
     {
       title: "🎓 งานรับนักเรียน",
       items: [
