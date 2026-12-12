@@ -20,6 +20,8 @@ const DASHBOARD_PATH = "/dashboard";
 const STUDENTS_PATH = "/students";
 const MOVEMENT_PATH = "/students/movement";
 const SETTINGS_KEY = "roster-settings-v2";
+// โลโก้โรงเรียน: ไฟล์ public/images1.jpg ของโปรเจกต์ (D:\WEB\school-app\public\images1.jpg) เรียกใช้ด้วย path /images1.jpg
+const LOGO_SRC = "/images1.jpg";
 
 /* ───────────────────────── types ───────────────────────── */
 
@@ -74,6 +76,7 @@ type Config = {
   skipWeekends: boolean;
   skipHolidays: boolean;
   showTeacher: boolean;
+  showLogo: boolean;
   schoolName: string;
   title: string;
   orientation: "portrait" | "landscape";
@@ -90,6 +93,7 @@ const DEFAULT_CONFIG: Config = {
   skipWeekends: true,
   skipHolidays: true,
   showTeacher: true,
+  showLogo: true,
   schoolName: "",
   title: "บัญชีรายชื่อนักเรียน",
   orientation: "portrait",
@@ -201,6 +205,7 @@ type Table = {
   widths: (number | undefined)[];
   center: boolean[];
   muted: boolean[];
+  nameIdx: number;
 };
 
 /* ───────────────────────── page ───────────────────────── */
@@ -222,6 +227,8 @@ export default function RosterPage() {
   const [academicYear, setAcademicYear] = useState(defaultAcademicYear());
   const [attMonth, setAttMonth] = useState(currentMonthValue());
   const [newColLabel, setNewColLabel] = useState("");
+  const [teacherOverride, setTeacherOverride] = useState(""); // ใช้เมื่อระบบไม่มีชื่อครูของห้องนั้น
+  const [logoOk, setLogoOk] = useState(true);
   const [includeMoved, setIncludeMoved] = useState(false);
   const includeMovedEff = isAdmin === true && includeMoved;
 
@@ -479,23 +486,26 @@ export default function RosterPage() {
     const rDays = daysFor(room);
     const withData = cfg.attMode === "data";
 
+    // รหัสนักเรียน (ถ้าเลือก) ต้องอยู่ถัดจากเลขที่เสมอ
+    const codeDef = selectedDefs.find((c) => c.key === "student_code");
+    const restDefs = selectedDefs.filter((c) => c.key !== "student_code");
     const head = [
-      "เลขที่", "ชื่อ - สกุล",
-      ...selectedDefs.map((c) => c.label),
+      "เลขที่", ...(codeDef ? [codeDef.label] : []), "ชื่อ - สกุล",
+      ...restDefs.map((c) => c.label),
       ...cfg.customCols.map((c) => c.label),
       ...rDays.map((d) => String(Number(d.slice(8)))),
       ...(withData ? ["มา", "สาย", "ลา", "ขาด"] : []),
     ];
     const widths: (number | undefined)[] = [
-      34, undefined,
-      ...selectedDefs.map((c) => c.width),
+      34, ...(codeDef ? [codeDef.width] : []), undefined,
+      ...restDefs.map((c) => c.width),
       ...cfg.customCols.map((c) => c.width),
       ...rDays.map(() => 20),
       ...(withData ? [28, 28, 28, 28] : []),
     ];
     const center: boolean[] = [
-      true, false,
-      ...selectedDefs.map((c) => !!c.center),
+      true, ...(codeDef ? [true] : []), false,
+      ...restDefs.map((c) => !!c.center),
       ...cfg.customCols.map(() => false),
       ...rDays.map(() => true),
       ...(withData ? [true, true, true, true] : []),
@@ -517,8 +527,9 @@ export default function RosterPage() {
       });
       rows.push([
         s.seat_number != null ? String(s.seat_number) : "",
+        ...(codeDef ? [s.student_code ?? ""] : []),
         `${prefix}${s.first_name} ${s.last_name}${moved}`,
-        ...selectedDefs.map((c) => cellValue(s, c.key)),
+        ...restDefs.map((c) => cellValue(s, c.key)),
         ...cfg.customCols.map(() => ""),
         ...dayCells,
         ...(withData ? [String(count.present), String(count.late), String(count.leave), String(count.absent)] : []),
@@ -530,7 +541,7 @@ export default function RosterPage() {
       rows.push(head.map(() => ""));
       muted.push(false);
     }
-    return { head, rows, widths, center, muted };
+    return { head, rows, widths, center, muted, nameIdx: codeDef ? 2 : 1 };
   }
 
   /* ── ส่งออก Excel (1 ห้อง = 1 ชีต) ── */
@@ -542,7 +553,7 @@ export default function RosterPage() {
     for (const room of printRooms) {
       const t = buildTable(room);
       const act = activeOf(room);
-      const teacher = teachers.get(room.id) ?? "";
+      const teacher = teachers.get(room.id) || teacherOverride;
       const top: string[][] = [];
       if (cfg.schoolName) top.push([cfg.schoolName]);
       top.push([`${cfg.title} ชั้น${room.fullName}${academicYear ? ` ปีการศึกษา ${academicYear}` : ""}`]);
@@ -821,6 +832,13 @@ export default function RosterPage() {
                   <input type="checkbox" checked={cfg.showTeacher} onChange={(e) => patch({ showTeacher: e.target.checked })} className="h-4 w-4 rounded accent-indigo-600" />
                   แสดงชื่อครูประจำชั้นในหัวกระดาษ
                 </label>
+                {cfg.showTeacher && (
+                  <TextInput label="ชื่อครูประจำชั้น (กรอกเอง ใช้เมื่อระบบไม่มีชื่อ)" value={teacherOverride} onChange={setTeacherOverride} placeholder="เว้นว่าง = พิมพ์เส้นประ" />
+                )}
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-600">
+                  <input type="checkbox" checked={cfg.showLogo} onChange={(e) => patch({ showLogo: e.target.checked })} className="h-4 w-4 rounded accent-indigo-600" />
+                  แสดงโลโก้โรงเรียน
+                </label>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">แนวกระดาษ</label>
@@ -898,12 +916,16 @@ export default function RosterPage() {
               const act = activeOf(room);
               const male = act.filter((s) => s.gender === "male").length;
               const female = act.filter((s) => s.gender === "female").length;
-              const teacher = teachers.get(room.id);
+              const teacher = teachers.get(room.id) || teacherOverride;
               const isLast = idx === printRooms.length - 1;
 
               return (
                 <section key={room.id} className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-100 print:rounded-none print:p-0 print:shadow-none print:ring-0" style={cfg.pageBreak && !isLast ? { breakAfter: "page" } : undefined}>
                   <div className="mb-3 text-center text-black">
+                    {cfg.showLogo && logoOk && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={LOGO_SRC} alt="โลโก้โรงเรียน" onError={() => setLogoOk(false)} className="mx-auto mb-1 h-16 w-auto object-contain" />
+                    )}
                     {cfg.schoolName && <p className="text-sm font-bold">{cfg.schoolName}</p>}
                     <p className="text-base font-bold">
                       {cfg.title} ชั้น{room.fullName}
@@ -928,7 +950,7 @@ export default function RosterPage() {
                       <tbody>
                         {t.rows.map((r, ri) => (
                           <tr key={ri} style={{ height: cfg.rowH }} className={t.muted[ri] ? "italic text-slate-400" : ""}>
-                            {r.map((c, ci) => <Td key={ci} center={t.center[ci]} nowrap={ci === 1}>{c}</Td>)}
+                            {r.map((c, ci) => <Td key={ci} center={t.center[ci]} nowrap={ci === t.nameIdx}>{c}</Td>)}
                           </tr>
                         ))}
                       </tbody>
