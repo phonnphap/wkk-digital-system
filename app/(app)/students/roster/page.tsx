@@ -2,6 +2,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -229,6 +230,8 @@ export default function RosterPage() {
   const [newColLabel, setNewColLabel] = useState("");
   const [teacherOverride, setTeacherOverride] = useState(""); // ใช้เมื่อระบบไม่มีชื่อครูของห้องนั้น
   const [logoOk, setLogoOk] = useState(true);
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
   const [includeMoved, setIncludeMoved] = useState(false);
   const includeMovedEff = isAdmin === true && includeMoved;
 
@@ -645,12 +648,68 @@ export default function RosterPage() {
   const inputCls =
     "w-full rounded-xl border-2 border-slate-200 px-3 py-2 text-sm outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100";
 
+  // วาดใบรายชื่อทุกห้อง: forPrint=true คือสำเนาที่ใช้พิมพ์จริง (ถูกย้ายไปไว้ที่ body)
+  function renderSheets(forPrint: boolean) {
+  return printRooms.map((room, idx) => {
+              const t = buildTable(room);
+              const act = activeOf(room);
+              const male = act.filter((s) => s.gender === "male").length;
+              const female = act.filter((s) => s.gender === "female").length;
+              const teacher = teachers.get(room.id) || teacherOverride;
+              const isLast = idx === printRooms.length - 1;
+
+              return (
+                <section key={room.id} className={forPrint ? "" : "rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-100"} style={cfg.pageBreak && !isLast ? { breakAfter: "page" } : undefined}>
+                  <div className="mb-3 text-center text-black">
+                    {cfg.showLogo && logoOk && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={LOGO_SRC} alt="โลโก้โรงเรียน" onError={() => setLogoOk(false)} className="mx-auto mb-1 h-16 w-auto object-contain" />
+                    )}
+                    {cfg.schoolName && <p className="text-sm font-bold">{cfg.schoolName}</p>}
+                    <p className="text-base font-bold">
+                      {cfg.title} ชั้น{room.fullName}
+                      {academicYear && ` ปีการศึกษา ${academicYear}`}
+                    </p>
+                    {cfg.attMode !== "none" && attLabel && <p className="text-sm">เดือน {attLabel}</p>}
+                    {cfg.showTeacher && (
+                      <p className="text-sm">ครูประจำชั้น {teacher || "...................................................."}</p>
+                    )}
+                    <p className="text-xs">ชาย {male} คน หญิง {female} คน รวม {act.length} คน</p>
+                  </div>
+
+                  <div className={forPrint ? "" : "overflow-x-auto"}>
+                    <table className="roster-table w-full border-collapse text-[11px] text-black">
+                      <thead>
+                        <tr>
+                          {t.head.map((h, i) => (
+                            <Th key={i} style={t.widths[i] ? { width: t.widths[i], ...(t.widths[i]! <= 28 ? { padding: 0 } : {}) } : undefined}>{h}</Th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {t.rows.map((r, ri) => (
+                          <tr key={ri} style={{ height: cfg.rowH }} className={t.muted[ri] ? "italic text-slate-400" : ""}>
+                            {r.map((c, ci) => <Td key={ci} center={t.center[ci]} nowrap={ci === t.nameIdx}>{c}</Td>)}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              );
+            });
+  }
+
   return (
     <div className="min-h-screen w-full bg-gradient-to-br from-sky-50 via-white to-violet-50 print:bg-none">
       <style>{`
         @page { size: A4 ${cfg.orientation}; margin: 10mm; }
         @media print {
-          html, body { background: #fff !important; }
+          /* ซ่อนทุกอย่างในระบบ เหลือเฉพาะใบรายชื่อ */
+          body > *:not(#roster-print-root) { display: none !important; }
+          html, body { height: auto !important; min-height: 0 !important; overflow: visible !important; background: #fff !important; }
+          #roster-print-root { display: block !important; position: static !important; }
+          #roster-print-root section { overflow: visible !important; }
           .roster-table thead { display: table-header-group; }
           .roster-table tr { break-inside: avoid; }
           .roster-table th { background: #f1f5f9 !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -910,58 +969,13 @@ export default function RosterPage() {
         ) : printRooms.length === 0 ? (
           <p className="py-16 text-center text-sm text-slate-400 print:hidden">ไม่พบนักเรียนในขอบเขตที่เลือก</p>
         ) : (
-          <div className="space-y-6 print:space-y-0">
-            {printRooms.map((room, idx) => {
-              const t = buildTable(room);
-              const act = activeOf(room);
-              const male = act.filter((s) => s.gender === "male").length;
-              const female = act.filter((s) => s.gender === "female").length;
-              const teacher = teachers.get(room.id) || teacherOverride;
-              const isLast = idx === printRooms.length - 1;
-
-              return (
-                <section key={room.id} className="rounded-2xl bg-white p-6 shadow-sm ring-1 ring-slate-100 print:rounded-none print:p-0 print:shadow-none print:ring-0" style={cfg.pageBreak && !isLast ? { breakAfter: "page" } : undefined}>
-                  <div className="mb-3 text-center text-black">
-                    {cfg.showLogo && logoOk && (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={LOGO_SRC} alt="โลโก้โรงเรียน" onError={() => setLogoOk(false)} className="mx-auto mb-1 h-16 w-auto object-contain" />
-                    )}
-                    {cfg.schoolName && <p className="text-sm font-bold">{cfg.schoolName}</p>}
-                    <p className="text-base font-bold">
-                      {cfg.title} ชั้น{room.fullName}
-                      {academicYear && ` ปีการศึกษา ${academicYear}`}
-                    </p>
-                    {cfg.attMode !== "none" && attLabel && <p className="text-sm">เดือน {attLabel}</p>}
-                    {cfg.showTeacher && (
-                      <p className="text-sm">ครูประจำชั้น {teacher || "...................................................."}</p>
-                    )}
-                    <p className="text-xs">ชาย {male} คน หญิง {female} คน รวม {act.length} คน</p>
-                  </div>
-
-                  <div className="overflow-x-auto print:overflow-visible">
-                    <table className="roster-table w-full border-collapse text-[11px] text-black">
-                      <thead>
-                        <tr>
-                          {t.head.map((h, i) => (
-                            <Th key={i} style={t.widths[i] ? { width: t.widths[i], ...(t.widths[i]! <= 28 ? { padding: 0 } : {}) } : undefined}>{h}</Th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {t.rows.map((r, ri) => (
-                          <tr key={ri} style={{ height: cfg.rowH }} className={t.muted[ri] ? "italic text-slate-400" : ""}>
-                            {r.map((c, ci) => <Td key={ci} center={t.center[ci]} nowrap={ci === t.nameIdx}>{c}</Td>)}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              );
-            })}
-          </div>
+          <div className="space-y-6 print:hidden">{renderSheets(false)}</div>
         )}
       </div>
+
+      {/* สำเนาสำหรับพิมพ์: อยู่ใต้ <body> โดยตรง เพื่อไม่ให้ติดเมนู/layout ของระบบ และไหลต่อหลายหน้าได้ */}
+      {mounted && !loading && printRooms.length > 0 &&
+        createPortal(<div id="roster-print-root" className="hidden print:block">{renderSheets(true)}</div>, document.body)}
 
       {/* modal จัดเลขที่ */}
       {fixRoom && (

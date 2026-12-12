@@ -466,34 +466,25 @@ export async function sendMail(to: string[], subject: string, html: string) {
   const list = Array.from(new Set(to.filter(Boolean)));
   if (!list.length) return;
   try {
-    await fetch("/api/send-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: list, subject, html }) });
+    // ฝั่งเซิร์ฟเวอร์ (เช่น /api/goout-action) ต้องใช้ URL เต็ม
+    const base = typeof window === "undefined" ? (process.env.SITE_URL ?? "https://system.khienkhet.ac.th") : "";
+    await fetch(`${base}/api/send-email`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: list, subject, html }) });
   } catch (e) { console.warn("[goout sendMail]", e); }
 }
 
-export async function pushOutTeams(
-  sb: SB, outId: string,
-  event: "submitted" | "edited" | "approved" | "rejected" | "substituted" | "cancelled",
-  extra?: any
-): Promise<boolean> {
+export async function pushOutTeams(sb: SB, outId: string, event: "submitted" | "edited" | "approved" | "rejected" | "substituted" | "cancelled", extra?: any) {
   try {
     const { data: { session } } = await sb.auth.getSession();
-    if (!session) { console.warn("[pushOutTeams] no session"); return false; }
+    if (!session) return;
     const res = await fetch("/api/goout-notify", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
       body: JSON.stringify({ outId, event, ...extra }),
     });
-    const body = await res.json().catch(() => null);
-    if (!res.ok || body?.ok === false) {
-      console.error("[pushOutTeams] FAILED", event, res.status, body);
-      return false;
-    }
-    console.info("[pushOutTeams] ok", event, body);
-    return true;
-  } catch (e) {
-    console.error("[pushOutTeams] exception", e);
-    return false;
-  }
+    const j = await res.json().catch(() => null);
+    if (!res.ok || !j?.ok) console.warn("[goout-notify] ไม่สำเร็จ", res.status, j);
+    else console.log("[goout-notify] ส่งแล้ว", event, j);
+  } catch (e) { console.warn("[pushOutTeams]", e); }
 }
 
 function mailHtml(c1: string, c2: string, title: string, rows: [string, string][], note?: string) {

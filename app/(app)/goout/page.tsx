@@ -599,7 +599,7 @@ function OutForm({ user, allTeachers, heads, savedSignature, editData, entries, 
             {[
               { n: 1, t: "หัวหน้าสายชั้น", s: heads.length ? heads.map(displayName).join(", ") : "ไม่มีหัวหน้าสายชั้น — ข้ามขั้นตอนนี้" },
               { n: 2, t: "รอง ผอ.ฝ่ายบุคคล", s: "น.ส.ฐิติมา กาบแก้ว" },
-              { n: 3, t: "ผู้อำนวยการ", s: "นายธนณัฐ ศิระวงษ์" },
+              { n: 3, t: "ผู้อำนวยการ", s: "นายธนณัฐ ศิระวงษ์ (อนุมัติอัตโนมัติพร้อมรอง ผอ.)" },
             ].map((a, i) => (
               <div key={a.n} className="flex items-center gap-2 flex-1 min-w-[170px]">
                 <div className="flex-1 bg-teal-50 border border-teal-100 rounded-2xl px-3 py-2.5">
@@ -1119,6 +1119,8 @@ function ApproverDashboard({ user, allTeachers, canApprove }: { user: UserProfil
     } else if (final) {
       await notifyApproved(r, requester, allTeachers); // → ผู้ขอ + หัวหน้าสายชั้น
       await pushOutTeams(supabase, r.id, "approved", { slot });
+    } else if (slot === 1) {
+      await pushOutTeams(supabase, r.id, "approved", { slot }); // หัวหน้าอนุญาตแล้ว → ส่งการ์ดปุ่มให้รองฝ่ายบุคคล
     }
     await load();
   }
@@ -1143,31 +1145,10 @@ function ApproverDashboard({ user, allTeachers, canApprove }: { user: UserProfil
       const { error: e2 } = await (supabase.from("out_requests") as any).update(upd).eq("id", r.id);
       if (e2) { alert("❌ " + e2.message); return; }
       if (final) { await notifyApproved(r, { ...(r.user ?? {}), id: r.user_id }, allTeachers); await pushOutTeams(supabase, r.id, "approved", { slot }); }
+      else if (slot === 1) await pushOutTeams(supabase, r.id, "approved", { slot });
       await load();
     }
   }
-
-  const [backfilling, setBackfilling] = useState(false);
-
-async function backfillTeams() {
-  const targets = requests
-    .filter(r => r.status !== "draft")
-    .sort((a, b) => a.created_at.localeCompare(b.created_at));
-  if (!confirm(`ส่งแจ้งเตือน Teams ย้อนหลัง ${targets.length} รายการ ยืนยัน?`)) return;
-  setBackfilling(true);
-  let ok = 0, fail = 0;
-  for (const r of targets) {
-    const event = r.status === "pending" ? "submitted"
-      : r.status === "approved" ? "approved"
-      : r.status === "rejected" ? "rejected" : "cancelled";
-    const sent = await pushOutTeams(supabase, r.id, event as any,
-      event === "rejected" ? { reason: r.reject_reason } : undefined);
-    if (sent) ok++; else fail++;
-    await new Promise(res => setTimeout(res, 500));
-  }
-  setBackfilling(false);
-  alert(`ส่งสำเร็จ ${ok} รายการ${fail ? ` · ล้มเหลว ${fail} (ดู Vercel logs)` : ""}`);
-}
 
   // ── รายบุคคล / กราฟ ──
   const byUser = useMemo(() => {
@@ -1237,12 +1218,6 @@ async function backfillTeams() {
 
       <div className="px-4 py-5 space-y-5 max-w-5xl mx-auto">
         <StatCards s={stats} />
-        {isSuper && (
-  <button disabled={backfilling} onClick={backfillTeams}
-    className="px-4 py-2 rounded-xl bg-indigo-50 border-2 border-indigo-200 text-indigo-700 text-xs font-black disabled:opacity-50">
-    {backfilling ? "⏳ กำลังส่ง..." : "🔔 ส่งแจ้งเตือน Teams ย้อนหลัง"}
-  </button>
-)}
         <div className="flex gap-1 bg-slate-100 p-1.5 rounded-2xl border border-slate-200 overflow-x-auto">
           {([["pending", "⏳ รออนุมัติ"], ["today", "🚶 วันนี้"], ["history", "📋 ทั้งหมด"], ["summary", "👥 รายบุคคล"], ["graph", "📊 กราฟ"]] as const).map(([k, l]) => (
             <button key={k} onClick={() => setTab(k)} className={`flex-1 min-w-[96px] py-2.5 rounded-xl text-sm font-black flex items-center justify-center gap-1 ${tab === k ? "bg-white text-slate-800 shadow border border-slate-200" : "text-slate-500"}`}>
@@ -1251,7 +1226,6 @@ async function backfillTeams() {
             </button>
           ))}
         </div>
-
 
         {loading ? <div className="text-center py-10 text-slate-400">กำลังโหลด...</div> : (
           <>

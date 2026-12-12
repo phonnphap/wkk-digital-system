@@ -1,117 +1,89 @@
-// app/api/goout-notify/route.ts
-// รับ event จากหน้า /goout → คำนวณผู้รับ + ข้อความ → ส่งต่อให้ Power Automate flow "goout" โพสต์ลง Teams
-//
-// ต้องตั้ง Environment variables (Vercel / .env.local):
-//   NEXT_PUBLIC_SUPABASE_URL        (มีอยู่แล้ว)
-//   SUPABASE_SERVICE_ROLE_KEY       (คีย์ฝั่งเซิร์ฟเวอร์ ห้ามขึ้นต้น NEXT_PUBLIC_)
-//   POWER_AUTOMATE_GOOUT_URL        (HTTP POST URL ของ flow "goout")
+// app/api/goout-notify/route.ts — รูปแบบเดียวกับ /api/leave-notify
 import { NextRequest, NextResponse } from "next/server";
-import { createClient } from "@supabase/supabase-js";
+import { admin } from "@/lib/leave-server";
+import {
+  notifyGooutTeams, pingGooutFlow, gradeHeadsOfRequester,
+  GOOUT_APPROVER_2_EMAIL, GOOUT_APPROVER_3_EMAIL, type GooutEvent,
+} from "@/lib/goout-server";
 
-export const runtime = "nodejs";
+const forbid = (error?: string, status = 403) => NextResponse.json({ ok: false, error }, { status });
 
-const APPROVER_2_EMAIL = "titima@khienkhet.ac.th";
-type Event = "submitted" | "edited" | "approved" | "rejected" | "substituted" | "cancelled" | "ping";
-
-const name = (u: any) => `${u?.title ?? ""}${u?.first_name ?? ""} ${u?.last_name ?? ""}`.replace(/\s+/g, " ").trim();
-const thDate = (d: string) =>
-  new Date(d).toLocaleDateString("th-TH", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Bangkok" });
-
-const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://system.khienkhet.ac.th";
-
-// ส่งเข้า flow ลาเดิม: 1 ข้อความ/คน, key ขึ้นต้น goout: เพื่อไม่ชนกับ leave:
-async function postToFlow(opts: { outId: string; event: string; recipients: string[]; title: string; message: string }) {
-  const url = process.env.TEAMS_GOOUT_WEBHOOK_URL ?? process.env.TEAMS_LEAVE_WEBHOOK_URL;
-  if (!url) throw new Error("TEAMS_GOOUT_WEBHOOK_URL is not set");
-
-  const card = {
-    $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
-    type: "AdaptiveCard", version: "1.4",
-    msteams: { width: "Full" },
-    body: [
-      { type: "TextBlock", text: "ขออนุญาตออกนอกโรงเรียน · โรงเรียนวัดเขียนเขต", size: "Small", weight: "Bolder", isSubtle: true, wrap: true },
-      { type: "TextBlock", text: opts.title, weight: "Bolder", size: "Large", wrap: true },
-      { type: "TextBlock", text: opts.message.replace(/<br>/g, "\n\n"), wrap: true },
-    ],
-    actions: [{ type: "Action.OpenUrl", title: "เปิดในระบบ", url: `${SITE}/goout` }],
-  };
-
-  const messages = opts.recipients.map(email => ({
-    // key ไม่ซ้ำต่อ event เพื่อให้โพสต์การ์ดใหม่ทุกครั้ง (ไม่ไปอัปเดตการ์ดเก่า)
-    key: `goout:${opts.outId}:${opts.event}:${email.toLowerCase()}:${Date.now()}`,
-    recipient: email,
-    card,
-    notify: false,
-    notifyText: "",
-  }));
-
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages }) });
-  if (!res.ok) throw new Error(`flow HTTP ${res.status}: ${await res.text().catch(() => "")}`);
+/** ส่งเข้า flow และรายงานผลจริง (เดิมกลืน error ทำให้มองไม่ออกว่าพังตรงไหน) */
+async function send(outId: string, event: GooutEvent, slot?: 1 | 2 | 3, reason?: string) {
+  try {
+    const sent = await notifyGooutTeams(outId, event, slot, reason);
+    console.log(`[goout-notify] ${event} → flow ok, recipients=${sent}`);
+    return NextResponse.json({ ok: true, sent });
+  } catch (e: any) {
+    console.error("[goout-notify] flow error:", e);
+    return NextResponse.json({ ok: false, error: e?.message ?? String(e) }, { status: 502 });
+  }
 }
 
 export async function POST(req: NextRequest) {
-  try {
-    const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!);
+  const body = await req.json().catch(() => ({}));
 
-    // ── ping: ใช้กัน flow ถูกปิดเพราะไม่มีการทำงานนาน 90 วัน (เรียกจาก cron — ดูคู่มือ) ──
-    const body = await req.json().catch(() => ({}));
-    if (body.event === "ping") {
-      if (req.headers.get("x-cron-secret") !== process.env.CRON_SECRET) return NextResponse.json({ ok: false }, { status: 401 });
-      await postToFlow({ outId: "ping", event: "ping", recipients: [], title: "", message: "" });
-      return NextResponse.json({ ok: true });
-    }
-
-    // ── ตรวจผู้เรียก ──
-    const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
-    const { data: au } = await sb.auth.getUser(token);
-    if (!au?.user) return NextResponse.json({ ok: false, error: "unauthorized" }, { status: 401 });
-
-    const event = body.event as Event;
-    const { data: r } = await sb.from("out_requests").select("*").eq("id", body.outId).maybeSingle();
-    if (!r) return NextResponse.json({ ok: false, error: "not found" }, { status: 404 });
-
-    const { data: requester } = await sb.from("users").select("id,title,first_name,last_name,email,grade_level").eq("id", r.user_id).maybeSingle();
-    const { data: caller } = await sb.from("users").select("id,email,extra_roles,grade_level").eq("auth_id", au.user.id).maybeSingle();
-    const callerOk = caller && (caller.id === r.user_id || caller.email?.toLowerCase().includes("@khienkhet.ac.th"));
-    if (!callerOk) return NextResponse.json({ ok: false, error: "forbidden" }, { status: 403 });
-
-    // หัวหน้าสายชั้นของผู้ขอ (ไม่นับผู้ขอเอง)
-    const { data: heads } = requester?.grade_level
-      ? await sb.from("users").select("id,email,extra_roles").eq("grade_level", requester.grade_level).neq("id", r.user_id)
-      : { data: [] as any[] };
-    const headEmails = (heads ?? []).filter((h: any) => (h.extra_roles ?? []).includes("grade_head")).map((h: any) => h.email);
-
-    const who = name(requester);
-    const when = `${thDate(r.request_date)} เวลา ${String(r.planned_start).slice(0, 5)}–${String(r.planned_end).slice(0, 5)} น. (${r.planned_hours} ชม.)`;
-    const detail = `${who}<br>📅 ${when}<br>📍 ${r.destination}<br>📝 ${r.purpose}`;
-
-    let recipients: string[] = []; let title = ""; let message = detail;
-    switch (event) {
-      case "submitted": case "edited":
-        recipients = [...headEmails, APPROVER_2_EMAIL];
-        title = event === "submitted" ? "🚪 มีคำขอออกนอกบริเวณโรงเรียน" : "✏️ มีการแก้ไขคำขอออกนอกโรงเรียน";
-        message += "<br>กรุณาเข้าระบบเพื่อพิจารณา: https://system.khienkhet.ac.th/goout"; break;
-      case "approved":
-        recipients = [requester?.email, ...headEmails]; title = "✅ อนุญาตให้ออกนอกบริเวณโรงเรียนแล้ว"; break;
-      case "rejected":
-        recipients = [requester?.email, ...headEmails]; title = "❌ ไม่อนุญาตให้ออกนอกบริเวณโรงเรียน";
-        message += `<br>เหตุผล: ${body.reason ?? r.reject_reason ?? "-"}`; break;
-      case "cancelled":
-        recipients = [requester?.email, ...headEmails, APPROVER_2_EMAIL]; title = "🚫 ยกเลิกคำขอออกนอกโรงเรียน"; break;
-      case "substituted": {
-        const { data: subs } = await sb.from("substitution_records").select("substitute_teacher_id").eq("out_request_id", r.id).neq("status", "cancelled");
-        const ids = Array.from(new Set((subs ?? []).map((s: any) => s.substitute_teacher_id).filter(Boolean)));
-        const { data: tu } = ids.length ? await sb.from("users").select("email").in("id", ids) : { data: [] as any[] };
-        recipients = [...(tu ?? []).map((t: any) => t.email), requester?.email];
-        title = "🔄 มีการจัดครูสอนแทน (ออกนอกโรงเรียน)"; break;
-      }
-      default: return NextResponse.json({ ok: false, error: "bad event" }, { status: 400 });
-    }
-    recipients = Array.from(new Set(recipients.filter(Boolean))) as string[];
-    if (recipients.length) await postToFlow({ outId: r.id, event, recipients, title, message });
-    return NextResponse.json({ ok: true, sent: recipients.length });
-  } catch (e: any) {
-    console.error("[goout-notify]", e);
-    return NextResponse.json({ ok: false, error: e?.message ?? String(e) }, { status: 500 });
+  // ── ping จาก cron: กัน flow ถูกปิดเพราะไม่ถูกเรียก 90 วัน ──
+  if (body.event === "ping") {
+    if (!process.env.CRON_SECRET || req.headers.get("x-cron-secret") !== process.env.CRON_SECRET) return forbid(undefined, 401);
+    try { await pingGooutFlow(); return NextResponse.json({ ok: true }); }
+    catch (e: any) { console.error("[goout-notify ping]", e); return NextResponse.json({ ok: false, error: e?.message }, { status: 502 }); }
   }
+
+  const jwt = req.headers.get("authorization")?.replace("Bearer ", "");
+  const { data: { user } } = await admin.auth.getUser(jwt ?? "");
+  if (!user?.email) return forbid(undefined, 401);
+  const email = user.email.toLowerCase();
+
+  const { outId, event, slot, reason } = body as { outId: string; event: GooutEvent; slot?: number; reason?: string };
+  const { data: row } = await admin.from("out_requests").select("*").eq("id", outId).maybeSingle();
+  const out: any = row;
+  if (!out) return forbid("not found", 404);
+  const { data: me } = await admin.from("users").select("id,role,email,grade_level,extra_roles").eq("email", user.email).maybeSingle();
+  if (!me) return forbid();
+  const isOwner = out.user_id === (me as any).id;
+
+  // ── ส่ง / แก้ไข / ยกเลิก: เจ้าของคำขอเท่านั้น ──
+  if (["submitted", "edited", "cancelled"].includes(event)) {
+    if (!isOwner) return forbid();
+    return send(outId, event);
+  }
+
+  // ── จัดสอนแทน: เจ้าของ / หัวหน้าสายชั้นของผู้ขอ / รอง ผอ. / ผอ. / admin ──
+  if (event === "substituted") {
+    const { data: requester } = await admin.from("users").select("id,grade_level").eq("id", out.user_id).maybeSingle();
+    const heads = requester ? await gradeHeadsOfRequester(requester as any) : [];
+    const ok = isOwner
+      || heads.some(h => h.id === (me as any).id)
+      || [GOOUT_APPROVER_2_EMAIL, GOOUT_APPROVER_3_EMAIL].includes(email)
+      || ((me as any).role ?? "").toLowerCase().includes("admin");
+    if (!ok) return forbid();
+    return send(outId, "substituted");
+  }
+
+  // ── อนุมัติ / ไม่อนุมัติ ──
+  if (event === "approved" || event === "rejected") {
+    const s = Number(slot) as 1 | 2 | 3;
+    if (![1, 2, 3].includes(s)) return forbid(undefined, 400);
+
+    // ผู้เรียกต้องเป็นผู้อนุมัติลำดับนี้ (ขั้น 1 = หัวหน้าสายชั้นของผู้ขอ · ขั้น 2/3 = อีเมลประจำตำแหน่ง)
+    let isApprover = false;
+    if (s === 2) isApprover = email === GOOUT_APPROVER_2_EMAIL;
+    else if (s === 3) isApprover = email === GOOUT_APPROVER_3_EMAIL;
+    else {
+      const { data: requester } = await admin.from("users").select("id,grade_level").eq("id", out.user_id).maybeSingle();
+      const heads = requester ? await gradeHeadsOfRequester(requester as any) : [];
+      isApprover = heads.some(h => h.id === (me as any).id);
+    }
+    if (!isApprover) return forbid("ไม่ใช่ผู้อนุมัติลำดับนี้");
+
+    // สถานะใน DB ต้องตรงกับที่แจ้งมา (กันยิงแจ้งเตือนปลอม)
+    if (out[`approver_${s}_status`] !== event) return forbid("สถานะใน DB ไม่ตรง", 409);
+    // approved: แจ้งเมื่ออนุมัติครบ (→ ผู้ขอ + หัวหน้าสาย) หรือเมื่อหัวหน้าสายอนุมัติขั้น 1 (→ ส่งการ์ดปุ่มให้รองฝ่ายบุคคล)
+    if (event === "approved" && out.status !== "approved" && s !== 1) return NextResponse.json({ ok: true, skipped: "not final" });
+
+    return send(outId, event, s, reason);
+  }
+
+  return forbid(undefined, 400);
 }
