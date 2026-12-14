@@ -16,7 +16,8 @@ async function fb(path: string, body: FormData) {
   const res = await fetch(`${GRAPH}/${path}`, { method: "POST", body });
   const j = await res.json();
   if (j.error) {
-    const e = new FbError(j.error.message + (j.error.code ? ` (code ${j.error.code})` : ""));
+    const x = j.error;
+    const e = new FbError(`${x.message} (code ${x.code}${x.error_subcode ? `/${x.error_subcode}` : ""}${x.fbtrace_id ? `, trace ${x.fbtrace_id}` : ""})`);
     e.code = j.error.code;
     throw e;
   }
@@ -80,6 +81,7 @@ export async function POST(req: Request) {
   };
 
   let publishing = false;
+  let step = "เตรียมรูป";
   try {
     const images = await Promise.all(rows.map(async r => {
       const res = await download(r.onedrive_id);
@@ -88,11 +90,12 @@ export async function POST(req: Request) {
     }));
 
     let postId: string;
+    step = "อัปโหลดรูปขึ้น Facebook";
     if (images.length === 1) {
       const fd = new FormData();
       fd.append("url", await stage(images[0]));
       fd.append("caption", caption);
-      publishing = true;
+      publishing = true; step = "โพสต์รูปเดียว";
       const j = await fb(`${page}/photos`, fd);
       postId = j.post_id ?? j.id;
     } else {
@@ -102,7 +105,7 @@ export async function POST(req: Request) {
       const fd = new FormData();
       fd.append("message", caption);
       media.forEach((id, i) => fd.append(`attached_media[${i}]`, JSON.stringify({ media_fbid: id })));
-      publishing = true;
+      publishing = true; step = "สร้างโพสต์รวมหลายรูป";
       postId = (await fb(`${page}/feed`, fd)).id;
     }
 
@@ -113,9 +116,9 @@ export async function POST(req: Request) {
     if (publishing && !(e instanceof FbError)) {
       return fail("ไม่ทราบผลการโพสต์ กรุณาตรวจในเพจก่อน ถ้าไม่ขึ้นให้กด 'ยกเลิกโพสต์แล้ว' แล้วโพสต์ใหม่", 502);
     }
-    console.error("facebook post failed", { code: e.code, message: e.message, count: rows.length });
+    console.error("facebook post failed", { step, code: e.code, message: e.message, count: rows.length });
     await release();
-    return fail("โพสต์ไม่สำเร็จ: " + e.message + (publishing ? " — ตรวจในเพจก่อนว่ามีโพสต์ขึ้นแล้วหรือไม่ ก่อนกดซ้ำ" : ""), 502);
+    return fail(`โพสต์ไม่สำเร็จ [ขั้น: ${step}]: ` + e.message + (publishing ? " — ตรวจในเพจก่อนว่ามีโพสต์ขึ้นแล้วหรือไม่ ก่อนกดซ้ำ" : ""), 502);
   } finally {
     if (temps.length) await db().storage.from("donation-files").remove(temps).catch(() => {});
   }
