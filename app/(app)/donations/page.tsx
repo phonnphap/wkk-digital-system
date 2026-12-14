@@ -67,6 +67,8 @@ export default function DonationPage() {
   const [photoIsNew, setPhotoIsNew] = useState(false);
   const [photo, setPhoto] = useState<ImageBitmap | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [nameScale, setNameScale] = useState(1);
+  const [twoLines, setTwoLines] = useState(false);
   const [moveX, setMoveX] = useState(0);
   const [moveY, setMoveY] = useState(0);
 
@@ -112,12 +114,12 @@ export default function DonationPage() {
   useEffect(() => {
     if (!canvasRef.current || !template) return;
     drawCard(canvasRef.current, {
-      template, photo, zoom, moveX, moveY,
+      template, photo, zoom, moveX, moveY, nameScale, twoLines,
       name: normalizeName(name),
       detail: giftLine(kind, amountNum || null, gift.trim()),
       font: font.style.fontFamily,
     });
-  }, [template, photo, zoom, moveX, moveY, name, kind, amountNum, gift, fontReady]);
+  }, [template, photo, zoom, moveX, moveY, nameScale, twoLines, name, kind, amountNum, gift, fontReady]);
 
   async function pickPhoto(file: Blob, isNew: boolean) {
     const small = await toJpeg(file, 1600);
@@ -306,6 +308,12 @@ export default function DonationPage() {
 
           <div className="space-y-3">
             <canvas ref={canvasRef} className="w-full rounded-2xl bg-white shadow" />
+            <div className="space-y-1 text-sm">
+              <label className="flex items-center gap-3"><span className="w-28">ขนาดชื่อ</span>
+                <input type="range" className="flex-1" min="0.6" max="2" step="0.02" value={nameScale} onChange={e => setNameScale(Number(e.target.value))} />
+                <button className={chip} onClick={() => setNameScale(2)}>ชิดขอบ</button></label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={twoLines} onChange={e => setTwoLines(e.target.checked)} /> แบ่งชื่อเป็น 2 บรรทัด</label>
+            </div>
             {photo && (
               <div className="space-y-1 text-sm">
                 {([["ย่อ / ขยาย", zoom, setZoom, 0.5, 3], ["เลื่อนซ้าย-ขวา", moveX, setMoveX, -1, 1], ["เลื่อนขึ้น-ลง", moveY, setMoveY, -1, 1]] as const).map(([label, v, set, min, max]) => (

@@ -912,6 +912,8 @@ function TeacherDashboard({ user, allTeachers, savedSignature, onGoLeave }: {
       await notifyCancelled(r, user, allTeachers);
       await pushOutTeams(supabase, r.id, "cancelled");
     } else {
+      // ใบที่ส่งแล้ว: อัปเดตการ์ด Teams เป็น "ยกเลิก" ก่อนลบ (ต้องอ่านข้อมูลจาก DB ก่อนถูกลบ)
+      if (r.status === "pending") await pushOutTeams(supabase, r.id, "cancelled");
       await supabase.from("substitution_records").delete().eq("out_request_id", r.id);
       const { error } = await supabase.from("out_requests").delete().eq("id", r.id);
       if (error) { alert("❌ " + error.message); return; }

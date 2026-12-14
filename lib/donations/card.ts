@@ -5,6 +5,7 @@ const NAME  = { y: 728, size: 46, color: "#2878dc" };
 const LINE2 = { y: 788, size: 36, color: "#ee3f94" };
 const LINE3 = { y: 840, size: 36, color: "#ee3f94" };
 const MAX_TEXT = 640;
+const NAME_MAX = 940; // บรรทัดชื่อกว้างได้เกือบสุดขอบเมฆ เหลือที่ว่างข้างละ ~30px
 export const HEADLINE = "ร่วมสนับสนุนของขวัญวันเด็ก";
 
 export type CardInput = {
@@ -14,6 +15,8 @@ export type CardInput = {
   moveX: number;  // -1..1
   moveY: number;  // -1..1
   name: string;
+  nameScale: number;  // คูณขนาดตัวอักษรชื่อ (ไม่ล้นขอบ NAME_MAX)
+  twoLines: boolean;
   detail: string;
   font: string;
 };
@@ -38,17 +41,41 @@ export function drawCard(canvas: HTMLCanvasElement, c: CardInput) {
     g.restore();
   }
 
+  const stroke = (text: string, x: number, y: number, color: string) => {
+    g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
+    g.strokeStyle = "#ffffff"; g.lineWidth = 8; g.strokeText(text, x, y);
+    g.fillStyle = color; g.fillText(text, x, y);
+  };
   const write = (text: string, o: { y: number; size: number; color: string }) => {
     if (!text) return;
     let size = o.size;
     const set = () => { g.font = `600 ${size}px ${c.font}`; };
     set();
     while (g.measureText(text).width > MAX_TEXT && size > 14) { size -= 1; set(); }
-    g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round";
-    g.strokeStyle = "#ffffff"; g.lineWidth = 8; g.strokeText(text, 500, o.y);
-    g.fillStyle = o.color; g.fillText(text, 500, o.y);
+    stroke(text, 500, o.y, o.color);
   };
-  write(c.name, NAME);
-  write(HEADLINE, LINE2);
-  write(c.detail, LINE3);
+
+  // ชื่อ: แบ่งที่ช่องว่างใกล้กึ่งกลางที่สุด (ถ้าไม่มีช่องว่างจะเป็นบรรทัดเดียว)
+  const name = c.name.trim();
+  let lines = [name];
+  if (c.twoLines) {
+    const cuts = [...name.matchAll(/ /g)].map(m => m.index!);
+    if (cuts.length) {
+      const cut = cuts.reduce((b, i) => (Math.abs(i - name.length / 2) < Math.abs(b - name.length / 2) ? i : b));
+      lines = [name.slice(0, cut), name.slice(cut + 1)];
+    }
+  }
+  const two = lines.length === 2;
+  let size = Math.min(NAME.size * c.nameScale, two ? 64 : 200); // 2 บรรทัดจำกัดขนาด กันชนข้อความล่าง
+  const setName = () => { g.font = `600 ${size}px ${c.font}`; };
+  setName();
+  while (size > 14 && lines.some(t => g.measureText(t).width > NAME_MAX)) { size -= 1; setName(); }
+  const gap = size * 1.12;
+  const firstY = two ? NAME.y - 30 : NAME.y;
+  lines.forEach((t, i) => t && stroke(t, 500, firstY + i * gap, NAME.color));
+
+  // เมื่อชื่อ 2 บรรทัด ดันบรรทัดล่างลงเล็กน้อยไม่ให้ชนกัน
+  const push = two ? Math.max(0, firstY + gap + size / 2 - (LINE2.y - LINE2.size / 2)) + 6 : 0;
+  write(HEADLINE, { ...LINE2, y: LINE2.y + push });
+  write(c.detail, { ...LINE3, y: LINE3.y + push });
 }
