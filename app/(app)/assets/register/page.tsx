@@ -80,7 +80,7 @@ function Fields({ f, set, mode, locs, cats }: { f: F; set: (k: keyof F, v: strin
         <Lab t="หมวด *">
           <select className={inputCls} value={f.category} onChange={(e) => set("category", e.target.value)}>
             <option value="">เลือกหมวด</option>
-            {cats.map((c) => <option key={c.code} value={c.code}>{c.code} {c.name ?? ""}</option>)}
+            {cats.filter((c) => c.kind !== "supply").map((c) => <option key={c.code} value={c.code}>{c.code} {c.name ?? ""}</option>)}
             <option value="__new__">➕ หมวดใหม่ (ใช้ชื่อรายการเป็นชื่อหมวด)</option>
           </select>
         </Lab>
@@ -115,8 +115,8 @@ function Fields({ f, set, mode, locs, cats }: { f: F; set: (k: keyof F, v: strin
 /* ---------- ใบทะเบียนคุม 1 ใบ ---------- */
 function Card({ g, cats, locs, asOf }: { g: Row[]; cats: Row[]; locs: Row[]; asOf: Date }) {
   const a = g[0], qty = g.length, price = Number(a.price) || 0;
-  const typ = String(a.category_code ?? "").slice(0, 2);
   const cat = cats.find((c) => c.code === a.category_code);
+  const typ = String(cat?.group_code ?? a.category_code ?? "").slice(0, 2);
   const room = locs.find((l) => l.id === a.location_id)?.name ?? "";
   const below = price < THRESHOLD;
   const d = depreciation(price, qty, a.useful_life ? Number(a.useful_life) : null, a.acquired_date, asOf);
@@ -186,8 +186,10 @@ export default function RegisterPage() {
 
   const groups = useMemo(() => {
     const roomId = locs.find((l) => l.name === room)?.id;
+    const supply = new Set(cats.filter((c) => c.kind === "supply").map((c) => c.code)); // วัสดุไม่อยู่ในทะเบียนคุมครุภัณฑ์
     const m = new Map<string, Row[]>();
     for (const r of assets) {
+      if (supply.has(r.category_code)) continue;
       if (room && r.location_id !== roomId) continue;
       if (catF && r.category_code !== catF) continue;
       if (stat !== "all" && (stat === "disposed") !== !!r.disposed_at) continue;
@@ -196,7 +198,7 @@ export default function RegisterPage() {
       const l = m.get(k); if (l) l.push(r); else m.set(k, [r]);
     }
     return [...m.values()];
-  }, [assets, locs, room, catF, q, stat]);
+  }, [assets, cats, locs, room, catF, q, stat]);
 
   const setAdd = (k: keyof F, v: string) => { setF((p) => ({ ...p, [k]: v })); setChecked(false); setMsg(null); };
   const setEdit = (k: keyof F, v: string) => setEf((p) => ({ ...p, [k]: v }));
@@ -323,7 +325,7 @@ export default function RegisterPage() {
           <div className="mt-4 flex flex-wrap items-end gap-2 text-sm">
             <select className={`${inputCls} !w-auto`} value={room} onChange={(e) => setRoom(e.target.value)}><option value="">ทุกห้อง</option>{locs.map((l) => <option key={l.id}>{l.name}</option>)}</select>
             <select className={`${inputCls} !w-auto`} value={stat} onChange={(e) => setStat(e.target.value as "active" | "disposed" | "all")}><option value="active">ที่ใช้งานอยู่</option><option value="disposed">ตัดจำหน่ายแล้ว</option><option value="all">ทั้งหมด</option></select>
-            <select className={`${inputCls} !w-auto`} value={catF} onChange={(e) => setCatF(e.target.value)}><option value="">ทุกหมวด</option>{cats.map((c) => <option key={c.code} value={c.code}>{c.code} {c.name ?? ""}</option>)}</select>
+            <select className={`${inputCls} !w-auto`} value={catF} onChange={(e) => setCatF(e.target.value)}><option value="">ทุกหมวด</option>{cats.filter((c) => c.kind !== "supply").map((c) => <option key={c.code} value={c.code}>{c.code} {c.name ?? ""}</option>)}</select>
             <input className={`${inputCls} min-w-[160px] flex-1`} placeholder="ค้นหาชื่อ/รหัส" value={q} onChange={(e) => setQ(e.target.value)} />
             <label className="text-xs font-bold text-slate-600">คำนวณค่าเสื่อม ณ วันที่ <input type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} className="ml-1 rounded-lg border border-slate-300 px-2 py-1 font-normal" /></label>
             <button onClick={() => window.print()} disabled={!groups.length} className="rounded-xl bg-slate-800 px-4 py-2 font-bold text-white disabled:opacity-50">พิมพ์ {groups.length} ใบ (A4 แนวนอน)</button>

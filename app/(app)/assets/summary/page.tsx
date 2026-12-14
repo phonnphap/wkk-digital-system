@@ -29,18 +29,19 @@ function accumulated(price: number, life: number | null, acquired: string | null
 }
 
 export default function SummaryPage() {
-  const [assets, setAssets] = useState<Row[]>([]); const [locs, setLocs] = useState<Row[]>([]); const [loading, setLoading] = useState(true);
+  const [assets, setAssets] = useState<Row[]>([]); const [locs, setLocs] = useState<Row[]>([]); const [cats, setCats] = useState<Row[]>([]); const [loading, setLoading] = useState(true);
   const [by, setBy] = useState<"type" | "room">("type");
   const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
 
-  useEffect(() => { Promise.all([fetchAll("assets", "asset_code"), fetchAll("asset_locations", "name")]).then(([a, l]) => { setAssets(a); setLocs(l); setLoading(false); }); }, []);
+  useEffect(() => { Promise.all([fetchAll("assets", "asset_code"), fetchAll("asset_locations", "name"), fetchAll("asset_categories", "code")]).then(([a, l, c]) => { setAssets(a); setLocs(l); setCats(c); setLoading(false); }); }, []);
 
   const { lines, total, disposed } = useMemo(() => {
     const d = new Date(asOf); const m = new Map<string, { label: string; n: number; below: number; cost: number; accum: number }>();
-    let disposedN = 0;
+    let disposedN = 0; const supply = new Set(cats.filter((c) => c.kind === "supply").map((c) => c.code));
     for (const r of assets) {
+      if (supply.has(r.category_code)) continue; // วัสดุไม่รวมในรายงานครุภัณฑ์
       if (r.disposed_at) { disposedN++; continue; }
-      const key = by === "type" ? String(r.category_code ?? "").slice(0, 2) : String(r.location_id);
+      const key = by === "type" ? String(cats.find((c) => c.code === r.category_code)?.group_code ?? r.category_code ?? "").slice(0, 2) : String(r.location_id);
       const label = by === "type" ? `${key} ครุภัณฑ์${TYPES[key] ?? ""}` : locs.find((l) => l.id === r.location_id)?.name ?? "-";
       const price = Number(r.price) || 0;
       const e = m.get(key) ?? { label, n: 0, below: 0, cost: 0, accum: 0 };
@@ -50,7 +51,7 @@ export default function SummaryPage() {
     const lines = [...m.entries()].sort((a, b) => a[1].label.localeCompare(b[1].label, "th", { numeric: true })).map(([, v]) => v);
     const total = lines.reduce((s, l) => ({ n: s.n + l.n, below: s.below + l.below, cost: s.cost + l.cost, accum: s.accum + l.accum }), { n: 0, below: 0, cost: 0, accum: 0 });
     return { lines, total, disposed: disposedN };
-  }, [assets, locs, by, asOf]);
+  }, [assets, locs, cats, by, asOf]);
 
   function csv() {
     const head = [by === "type" ? "ประเภท" : "ห้อง", "จำนวน(ชิ้น)", "ต่ำกว่าเกณฑ์(ชิ้น)", "มูลค่ารวม", "ค่าเสื่อมสะสม", "มูลค่าสุทธิ"];
