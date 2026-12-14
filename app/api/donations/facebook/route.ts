@@ -8,15 +8,36 @@ export const maxDuration = 60;
 const MAX = 10;
 const GRAPH = "https://graph.facebook.com";
 
-class FbError extends Error {}
+class FbError extends Error { code?: number; }
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 async function fb(path: string, body: FormData) {
   body.append("access_token", process.env.FB_PAGE_ACCESS_TOKEN!);
   const res = await fetch(`${GRAPH}/${path}`, { method: "POST", body });
   const j = await res.json();
-  if (j.error) throw new FbError(j.error.message);
+  if (j.error) {
+    const e = new FbError(j.error.message + (j.error.code ? ` (code ${j.error.code})` : ""));
+    e.code = j.error.code;
+    throw e;
+  }
   if (!res.ok) throw new Error("Facebook ตอบกลับผิดปกติ");
   return j;
+}
+
+// อัปโหลดรูปแบบยังไม่เผยแพร่ ลองใหม่ได้ปลอดภัย (ยังไม่มีโพสต์เกิดขึ้น) เมื่อ Facebook ตอบ error ชั่วคราว
+async function uploadHidden(page: string, img: Blob, name: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const fd = new FormData();
+      fd.append("source", img, name);
+      fd.append("published", "false");
+      return (await fb(`${page}/photos`, fd)).id as string;
+    } catch (e: any) {
+      const transient = e instanceof FbError && [1, 2, 4, 17, 341].includes(e.code ?? 0);
+      if (!transient || attempt >= 3) throw e;
+      await sleep(1500 * attempt);
+    }
+  }
 }
 
 export async function POST(req: Request) {
@@ -64,12 +85,8 @@ export async function POST(req: Request) {
       postId = j.post_id ?? j.id;
     } else {
       // อัปโหลดแบบยังไม่เผยแพร่ก่อน แล้วรวมเป็นโพสต์เดียว
-      const media = await Promise.all(images.map(async (img, i) => {
-        const fd = new FormData();
-        fd.append("source", img, rows[i].file_name);
-        fd.append("published", "false");
-        return (await fb(`${page}/photos`, fd)).id as string;
-      }));
+      const media: string[] = [];
+      for (let i = 0; i < images.length; i++) media.push(await uploadHidden(page, images[i], rows[i].file_name)); // ทีละรูป
       const fd = new FormData();
       fd.append("message", caption);
       media.forEach((id, i) => fd.append(`attached_media[${i}]`, JSON.stringify({ media_fbid: id })));
@@ -85,6 +102,6 @@ export async function POST(req: Request) {
       return fail("ไม่ทราบผลการโพสต์ กรุณาตรวจในเพจก่อน ถ้าไม่ขึ้นให้กด 'ยกเลิกโพสต์แล้ว' แล้วโพสต์ใหม่", 502);
     }
     await release();
-    return fail("โพสต์ไม่สำเร็จ: " + e.message, 502);
+    return fail("โพสต์ไม่สำเร็จ: " + e.message + (publishing ? " — ตรวจในเพจก่อนว่ามีโพสต์ขึ้นแล้วหรือไม่ ก่อนกดซ้ำ" : ""), 502);
   }
 }
