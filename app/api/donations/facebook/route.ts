@@ -72,13 +72,13 @@ export async function POST(req: Request) {
     const images = await Promise.all(rows.map(async r => {
       const res = await download(r.onedrive_id);
       if (!res.ok) throw new FbError(`เปิดไฟล์ ${r.file_name} ใน OneDrive ไม่ได้`);
-      return res.blob();
+      return new Blob([await res.arrayBuffer()], { type: "image/png" }); // ระบุชนิดไฟล์ชัดเจน
     }));
 
     let postId: string;
     if (images.length === 1) {
       const fd = new FormData();
-      fd.append("source", images[0], rows[0].file_name);
+      fd.append("source", images[0], "photo1.png"); // ใช้ชื่อไฟล์ภาษาอังกฤษ
       fd.append("caption", caption);
       publishing = true;
       const j = await fb(`${page}/photos`, fd);
@@ -86,7 +86,7 @@ export async function POST(req: Request) {
     } else {
       // อัปโหลดแบบยังไม่เผยแพร่ก่อน แล้วรวมเป็นโพสต์เดียว
       const media: string[] = [];
-      for (let i = 0; i < images.length; i++) media.push(await uploadHidden(page, images[i], rows[i].file_name)); // ทีละรูป
+      for (let i = 0; i < images.length; i++) media.push(await uploadHidden(page, images[i], `photo${i + 1}.png`)); // ทีละรูป
       const fd = new FormData();
       fd.append("message", caption);
       media.forEach((id, i) => fd.append(`attached_media[${i}]`, JSON.stringify({ media_fbid: id })));
@@ -101,6 +101,7 @@ export async function POST(req: Request) {
     if (publishing && !(e instanceof FbError)) {
       return fail("ไม่ทราบผลการโพสต์ กรุณาตรวจในเพจก่อน ถ้าไม่ขึ้นให้กด 'ยกเลิกโพสต์แล้ว' แล้วโพสต์ใหม่", 502);
     }
+    console.error("facebook post failed", { code: e.code, message: e.message, count: rows.length, bytes: rows.length ? undefined : 0 });
     await release();
     return fail("โพสต์ไม่สำเร็จ: " + e.message + (publishing ? " — ตรวจในเพจก่อนว่ามีโพสต์ขึ้นแล้วหรือไม่ ก่อนกดซ้ำ" : ""), 502);
   }
