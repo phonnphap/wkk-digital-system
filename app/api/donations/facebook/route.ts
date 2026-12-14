@@ -3,7 +3,7 @@ import { db, fail, getMe } from "@/lib/donations/server";
 import { download } from "@/lib/donations/onedrive";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const MAX = 10;
 const GRAPH = "https://graph.facebook.com";
@@ -25,16 +25,16 @@ async function fb(path: string, body: FormData) {
 }
 
 // อัปโหลดรูปแบบยังไม่เผยแพร่ ลองใหม่ได้ปลอดภัย (ยังไม่มีโพสต์เกิดขึ้น) เมื่อ Facebook ตอบ error ชั่วคราว
-async function uploadHidden(page: string, img: Blob, name: string) {
+async function uploadHidden(page: string, url: string) {
   for (let attempt = 1; ; attempt++) {
     try {
       const fd = new FormData();
-      fd.append("source", img, name);
+      fd.append("url", url);
       fd.append("published", "false");
       return (await fb(`${page}/photos`, fd)).id as string;
     } catch (e: any) {
       const transient = e instanceof FbError && [1, 2, 4, 17, 341].includes(e.code ?? 0);
-      if (!transient || attempt >= 3) throw e;
+      if (!transient || attempt >= 2) throw e;
       await sleep(1500 * attempt);
     }
   }
@@ -67,6 +67,18 @@ export async function POST(req: Request) {
   }
   rows.sort((a, b) => a.created_at.localeCompare(b.created_at));
 
+  // ให้ Facebook ดึงรูปจากลิงก์ชั่วคราวเอง (เสถียรกว่าส่งไฟล์ตรง) ลิงก์อยู่ 10 นาที แล้วลบไฟล์ทิ้งหลังเสร็จ
+  const temps: string[] = [];
+  const stage = async (blob: Blob) => {
+    const path = `fbtmp/${crypto.randomUUID()}.png`;
+    const up = await db().storage.from("donation-files").upload(path, blob, { contentType: "image/png" });
+    if (up.error) throw new Error("เตรียมไฟล์ชั่วคราวไม่สำเร็จ: " + up.error.message);
+    temps.push(path);
+    const signed = await db().storage.from("donation-files").createSignedUrl(path, 600);
+    if (signed.error) throw new Error("สร้างลิงก์ชั่วคราวไม่สำเร็จ: " + signed.error.message);
+    return signed.data.signedUrl;
+  };
+
   let publishing = false;
   try {
     const images = await Promise.all(rows.map(async r => {
@@ -78,7 +90,7 @@ export async function POST(req: Request) {
     let postId: string;
     if (images.length === 1) {
       const fd = new FormData();
-      fd.append("source", images[0], "photo1.png"); // ใช้ชื่อไฟล์ภาษาอังกฤษ
+      fd.append("url", await stage(images[0]));
       fd.append("caption", caption);
       publishing = true;
       const j = await fb(`${page}/photos`, fd);
@@ -86,7 +98,7 @@ export async function POST(req: Request) {
     } else {
       // อัปโหลดแบบยังไม่เผยแพร่ก่อน แล้วรวมเป็นโพสต์เดียว
       const media: string[] = [];
-      for (let i = 0; i < images.length; i++) media.push(await uploadHidden(page, images[i], `photo${i + 1}.png`)); // ทีละรูป
+      for (let i = 0; i < images.length; i++) media.push(await uploadHidden(page, await stage(images[i]))); // ทีละรูป
       const fd = new FormData();
       fd.append("message", caption);
       media.forEach((id, i) => fd.append(`attached_media[${i}]`, JSON.stringify({ media_fbid: id })));
@@ -101,8 +113,10 @@ export async function POST(req: Request) {
     if (publishing && !(e instanceof FbError)) {
       return fail("ไม่ทราบผลการโพสต์ กรุณาตรวจในเพจก่อน ถ้าไม่ขึ้นให้กด 'ยกเลิกโพสต์แล้ว' แล้วโพสต์ใหม่", 502);
     }
-    console.error("facebook post failed", { code: e.code, message: e.message, count: rows.length, bytes: rows.length ? undefined : 0 });
+    console.error("facebook post failed", { code: e.code, message: e.message, count: rows.length });
     await release();
     return fail("โพสต์ไม่สำเร็จ: " + e.message + (publishing ? " — ตรวจในเพจก่อนว่ามีโพสต์ขึ้นแล้วหรือไม่ ก่อนกดซ้ำ" : ""), 502);
+  } finally {
+    if (temps.length) await db().storage.from("donation-files").remove(temps).catch(() => {});
   }
 }
