@@ -10,6 +10,7 @@ const MANAGERS = [
   "nantawan@khienkhet.ac.th",
   "sumalin@khienkhet.ac.th",
   "phonnapha@khienkhet.ac.th",
+  "admin@khienkhet.ac.th",
 ];
 const admins = () => (process.env.DONATION_ADMIN_EMAILS ?? "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
 
