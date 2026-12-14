@@ -1,6 +1,12 @@
 // path: lib/donations/card.ts — วาดภาพขอบคุณลง canvas
 // ค่าตำแหน่งอ้างอิงภาพ 1000x1000 (ปรับตรงนี้ได้)
-export const BOX = { x: 150, y: 372, w: 700, h: 312, radius: 44 }; // กรอบรูป: รูปจะไม่ล้นออกจากกรอบนี้
+export type Frame = "auto" | "landscape" | "portrait";
+// กรอบอยู่ในส่วนกลางของเมฆ ห่างขอบหยักทั้งสองข้าง
+const FRAMES = {
+  landscape: { w: 640, h: 312 },
+  portrait:  { w: 270, h: 322 },
+};
+const BOX_TOP = 362, RADIUS = 44; // กรอบรูป: รูปจะไม่ล้นออกจากกรอบนี้
 const NAME  = { y: 728, size: 46, color: "#2878dc" };
 const LINE2 = { y: 788, size: 36, color: "#ee3f94" };
 const LINE3 = { y: 840, size: 36, color: "#ee3f94" };
@@ -11,6 +17,7 @@ export const HEADLINE = "ร่วมสนับสนุนของขวั�
 export type CardInput = {
   template: CanvasImageSource & { width: number; height: number };
   photo: ImageBitmap | null;
+  frame: Frame;   // รูปแบบกรอบ: อัตโนมัติตามรูป / แนวนอน / แนวตั้ง
   zoom: number;   // 1 = เห็นครบทั้งรูป พอดีกรอบ
   moveX: number;  // -1..1
   moveY: number;  // -1..1
@@ -68,6 +75,8 @@ export function drawCard(canvas: HTMLCanvasElement, c: CardInput) {
 
   if (c.photo) {
     // กรอบรูปจะหดไม่ให้ข้อความชื่อทับภาพ
+    const kind = c.frame === "auto" ? (c.photo.height > c.photo.width * 1.05 ? "portrait" : "landscape") : c.frame;
+    const BOX = { ...FRAMES[kind], x: 500 - FRAMES[kind].w / 2, y: BOX_TOP, radius: RADIUS };
     const boxH = Math.max(120, Math.min(BOX.h, textTop - 12 - BOX.y));
     const fit = Math.min(BOX.w / c.photo.width, boxH / c.photo.height); // ใช้ได้ทั้งแนวตั้ง/แนวนอน
     const w = c.photo.width * fit * c.zoom, h = c.photo.height * fit * c.zoom;

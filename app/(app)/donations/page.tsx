@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Mitr } from "next/font/google";
 import jsQR from "jsqr";
 import { call } from "@/lib/donations/client";
-import { drawCard } from "@/lib/donations/card";
+import { drawCard, Frame } from "@/lib/donations/card";
 import { bangkokDay, buildExcel } from "@/lib/donations/excel";
 import { baht, Donation, giftLine, Kind, Me, MIN_AMOUNT, normalizeName, SUFFIX } from "@/lib/donations/shared";
 
@@ -67,6 +67,7 @@ export default function DonationPage() {
   const [photoIsNew, setPhotoIsNew] = useState(false);
   const [photo, setPhoto] = useState<ImageBitmap | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [frame, setFrame] = useState<Frame>("auto");
   const [nameScale, setNameScale] = useState(1);
   const [twoLines, setTwoLines] = useState(false);
   const [moveX, setMoveX] = useState(0);
@@ -114,12 +115,12 @@ export default function DonationPage() {
   useEffect(() => {
     if (!canvasRef.current || !template) return;
     drawCard(canvasRef.current, {
-      template, photo, zoom, moveX, moveY, nameScale, twoLines,
+      template, photo, frame, zoom, moveX, moveY, nameScale, twoLines,
       name: normalizeName(name),
       detail: giftLine(kind, amountNum || null, gift.trim()),
       font: font.style.fontFamily,
     });
-  }, [template, photo, zoom, moveX, moveY, nameScale, twoLines, name, kind, amountNum, gift, fontReady]);
+  }, [template, photo, frame, zoom, moveX, moveY, nameScale, twoLines, name, kind, amountNum, gift, fontReady]);
 
   async function pickPhoto(file: Blob, isNew: boolean) {
     const small = await toJpeg(file, 1600);
@@ -316,6 +317,11 @@ export default function DonationPage() {
             </div>
             {photo && (
               <div className="space-y-1 text-sm">
+                <div className="flex items-center gap-2"><span className="w-28">กรอบรูป</span>
+                  {([["auto", "อัตโนมัติ"], ["landscape", "แนวนอน"], ["portrait", "แนวตั้ง"]] as const).map(([k, label]) => (
+                    <button key={k} className={`${chip} ${frame === k ? "bg-indigo-600 text-white" : ""}`} onClick={() => { setFrame(k); setZoom(1); setMoveX(0); setMoveY(0); }}>{label}</button>
+                  ))}
+                </div>
                 {([["ย่อ / ขยาย", zoom, setZoom, 0.5, 3], ["เลื่อนซ้าย-ขวา", moveX, setMoveX, -1, 1], ["เลื่อนขึ้น-ลง", moveY, setMoveY, -1, 1]] as const).map(([label, v, set, min, max]) => (
                   <label key={label} className="flex items-center gap-3"><span className="w-28">{label}</span>
                     <input type="range" className="flex-1" min={min} max={max} step="0.01" value={v} onChange={e => set(Number(e.target.value))} /></label>
