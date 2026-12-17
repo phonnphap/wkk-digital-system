@@ -18,6 +18,8 @@ export type CardInput = {
   template: CanvasImageSource & { width: number; height: number };
   photo: ImageBitmap | null;
   frame: Frame;   // รูปแบบกรอบ: อัตโนมัติตามรูป / แนวนอน / แนวตั้ง
+  frameW: number; // คูณความกว้างกรอบ (0.5-1.1)
+  frameH: number; // คูณความสูงกรอบ (0.5-1.3) ไม่เกินจุดที่ชนข้อความ
   zoom: number;   // 1 = เห็นครบทั้งรูป พอดีกรอบ
   moveX: number;  // -1..1
   moveY: number;  // -1..1
@@ -76,7 +78,8 @@ export function drawCard(canvas: HTMLCanvasElement, c: CardInput) {
   if (c.photo) {
     // กรอบรูปจะหดไม่ให้ข้อความชื่อทับภาพ
     const kind = c.frame === "auto" ? (c.photo.height > c.photo.width * 1.05 ? "portrait" : "landscape") : c.frame;
-    const BOX = { ...FRAMES[kind], x: 500 - FRAMES[kind].w / 2, y: BOX_TOP, radius: RADIUS };
+    const bw = Math.min(700, FRAMES[kind].w * c.frameW);
+    const BOX = { w: bw, h: FRAMES[kind].h * c.frameH, x: 500 - bw / 2, y: BOX_TOP, radius: RADIUS };
     const boxH = Math.max(120, Math.min(BOX.h, textTop - 12 - BOX.y));
     const fit = Math.min(BOX.w / c.photo.width, boxH / c.photo.height); // ใช้ได้ทั้งแนวตั้ง/แนวนอน
     const w = c.photo.width * fit * c.zoom, h = c.photo.height * fit * c.zoom;
