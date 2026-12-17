@@ -279,6 +279,8 @@ export default function RegisterPage() {
             <button onClick={() => setTab("view")} className={`px-3 py-1.5 ${tab === "view" ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}>ดู/พิมพ์</button>
             {canEdit && <button onClick={() => setTab("add")} className={`px-3 py-1.5 ${tab === "add" ? "bg-blue-600 text-white" : "bg-white text-slate-600"}`}>+ เพิ่มรายการ</button>}
           </div>
+          {canEdit && <Link href="/assets/register-import" className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-sm font-bold text-blue-700">นำเข้าจากไฟล์ทะเบียนคุม</Link>}
+          <Link href="/assets/summary" className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-sm font-bold text-slate-600">รายงานสรุป</Link>
         </div>
 
         {tab === "add" && canEdit && (

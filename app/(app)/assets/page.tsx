@@ -41,6 +41,7 @@ const [onlyMine, setOnlyMine] = useState(false);
           <Link href="/assets/room-sheet" className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">ใบสรุปห้อง</Link>
           {canEdit && <Link href="/assets/audit" className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">ตรวจนับ</Link>}
           <Link href="/assets/report" className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">รายงาน</Link>
+          <Link href="/assets/register" className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700">ทะเบียนคุม</Link>
           {canEdit && <Link href="/assets/new" className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-sm font-semibold text-white"><Plus className="h-4 w-4" />เพิ่มครุภัณฑ์</Link>}
           {role && role !== "teacher" && <Link href="/assets/admin" className="flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700"><ShieldCheck className="h-4 w-4" />ภาพรวม / จัดการ</Link>}
         </div>

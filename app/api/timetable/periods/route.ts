@@ -25,14 +25,21 @@ export async function GET(req: NextRequest) {
     // 2) คำนวณ day_of_week จากวันที่
     const dow = new Date(`${attendance_date}T12:00:00Z`).getUTCDay(); // เดิม getDay()
 
-    // 3) หา timetable_entries ปกติที่ตรงกับห้อง+วิชา+ครู+วันในสัปดาห์นั้น
-    const { data: normalEntries, error: ttErr } = await admin
+        // 3) หา timetable_entries ปกติ: ห้อง+วิชา+วันในสัปดาห์ และครูคนใดคนหนึ่งของ section (ครูหลัก/ครูผู้สอนร่วม)
+    const teacherIds = [section.teacher_id, section.co_teacher_id].filter(Boolean) as string[];
+    const teacherOr = teacherIds
+      .flatMap(id => [`teacher_id.eq.${id}`, `teacher_id_2.eq.${id}`])
+      .join(",");
+
+    let q = admin
       .from("timetable_entries")
       .select("id, time_slot_id, day_of_week, teacher_id, teacher_id_2")
       .eq("classroom_id", section.classroom_id)
       .eq("subject_id", section.subject_id)
-      .eq("day_of_week", dow)
-      .or(`teacher_id.eq.${section.teacher_id},teacher_id_2.eq.${section.teacher_id}`);
+      .eq("day_of_week", dow);
+    if (teacherOr) q = q.or(teacherOr);
+
+    const { data: normalEntries, error: ttErr } = await q;
     if (ttErr) throw ttErr;
 
     let rows = normalEntries ?? [];

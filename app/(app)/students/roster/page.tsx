@@ -20,7 +20,7 @@ const supabase = createClient();
 const DASHBOARD_PATH = "/dashboard";
 const STUDENTS_PATH = "/students";
 const MOVEMENT_PATH = "/students/movement";
-const SETTINGS_KEY = "roster-settings-v2";
+const SETTINGS_KEY = "roster-settings-v3";
 // โลโก้โรงเรียน: ไฟล์ public/images1.jpg ของโปรเจกต์ (D:\WEB\school-app\public\images1.jpg) เรียกใช้ด้วย path /images1.jpg
 const LOGO_SRC = "/images1.jpg";
 
@@ -92,7 +92,7 @@ const DEFAULT_CONFIG: Config = {
   customCols: [],
   attMode: "none",
   skipWeekends: true,
-  skipHolidays: true,
+  skipHolidays: false, // false = คงคอลัมน์วันหยุดไว้ แล้วใส่ข้อความแนวตั้งรวมเป็นช่องเดียว
   showTeacher: true,
   showLogo: true,
   schoolName: "",
@@ -200,7 +200,15 @@ function planSeats(list: Student[], mode: SeatMode): Map<string, number> {
   return plan;
 }
 
+type DayCol = { iso: string; kind: "normal" | "holiday" | "weekend"; label: string };
+// กลุ่มคอลัมน์วัน: merged=true คือวันหยุดที่รวมเป็นช่องเดียว (วันหยุดติดกันชื่อเดียวกันรวมเป็นช่องเดียวกัน)
+type Seg = { start: number; span: number; label: string; merged: boolean };
+const WEEKDAY_SHORT = ["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."];
+
 type Table = {
+  dayStart: number;
+  days: DayCol[];
+  segOf: Seg[];
   head: string[];
   rows: string[][];
   widths: (number | undefined)[];
@@ -238,7 +246,7 @@ export default function RosterPage() {
   // เช็คชื่อ + วันหยุด
   const [attMap, setAttMap] = useState<Map<string, AttStatus>>(new Map());
   const [holidayMap, setHolidayMap] = useState<HolidayMap>(new Map());
-  const [levelHols, setLevelHols] = useState<{ holiday_date: string; levels: string[] | null }[]>([]);
+  const [levelHols, setLevelHols] = useState<{ holiday_date: string; name: string; levels: string[] | null }[]>([]);
 
   // เทมเพลต
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -410,7 +418,7 @@ export default function RosterPage() {
     fetchHolidayMap(days[0], days[days.length - 1]).then(setHolidayMap);
     supabase
       .from("level_holidays")
-      .select("holiday_date, levels")
+      .select("holiday_date, name, levels")
       .gte("holiday_date", days[0])
       .lte("holiday_date", days[days.length - 1])
       .then(({ data }: { data: any }) => setLevelHols((data ?? []) as any));
@@ -452,19 +460,46 @@ export default function RosterPage() {
     return y && m ? `${TH_MONTHS[m - 1]} ${y + 543}` : "";
   }, [attMonth]);
 
-  // วันที่เป็นคอลัมน์ของแต่ละห้อง (ตัดเสาร์-อาทิตย์ / วันหยุดนักขัตฤกษ์ / วันหยุดตามระดับชั้น)
-  function daysFor(room: Room): string[] {
+  // คอลัมน์วันของแต่ละห้อง: ปกติ / วันหยุด (มีชื่อ) / เสาร์-อาทิตย์ (ถ้าไม่ซ่อน)
+  function dayColsFor(room: Room): DayCol[] {
     if (cfg.attMode === "none") return [];
     const lvl = parseGrade(room.name)?.level;
-    return days.filter((iso) => {
+    const out: DayCol[] = [];
+    for (const iso of days) {
       const w = dow(iso);
-      if (cfg.skipWeekends && (w === 0 || w === 6)) return false;
-      if (cfg.skipHolidays) {
-        if (isHoliday(iso, holidayMap)) return false;
-        if (lvl && levelHols.some((h) => h.holiday_date === iso && (h.levels ?? []).includes(lvl))) return false;
+      const weekend = w === 0 || w === 6;
+      if (weekend && cfg.skipWeekends) continue;
+      const h = isHoliday(iso, holidayMap) as { name?: string } | null;
+      const lh = lvl ? levelHols.find((x) => x.holiday_date === iso && (x.levels ?? []).includes(lvl)) : undefined;
+      const holName = h ? h.name ?? "วันหยุด" : lh ? lh.name : "";
+      if (holName) {
+        if (cfg.skipHolidays) continue;
+        out.push({ iso, kind: "holiday", label: holName });
+      } else if (weekend) {
+        out.push({ iso, kind: "weekend", label: "" });
+      } else {
+        out.push({ iso, kind: "normal", label: "" });
       }
-      return true;
-    });
+    }
+    return out;
+  }
+
+  function makeSegs(days: DayCol[]): Seg[] {
+    const segOf: Seg[] = [];
+    let i = 0;
+    while (i < days.length) {
+      if (days[i].kind === "normal") {
+        segOf.push({ start: i, span: 1, label: "", merged: false });
+        i++;
+        continue;
+      }
+      let j = i;
+      while (j + 1 < days.length && days[j + 1].kind !== "normal" && days[j + 1].label === days[i].label) j++;
+      const seg: Seg = { start: i, span: j - i + 1, label: days[i].label, merged: true };
+      for (let k = i; k <= j; k++) segOf.push(seg);
+      i = j + 1;
+    }
+    return segOf;
   }
 
   /* ── สร้างตารางของห้อง (ใช้ร่วมกันทั้งหน้าจอ / Excel) ── */
@@ -486,7 +521,9 @@ export default function RosterPage() {
 
   function buildTable(room: Room): Table {
     const list = studentsByRoom.get(room.id) ?? [];
-    const rDays = daysFor(room);
+    const dayCols = dayColsFor(room);
+    const rDays = dayCols.map((d) => d.iso);
+    const segOf = makeSegs(dayCols);
     const withData = cfg.attMode === "data";
 
     // รหัสนักเรียน (ถ้าเลือก) ต้องอยู่ถัดจากเลขที่เสมอ
@@ -503,7 +540,7 @@ export default function RosterPage() {
       34, ...(codeDef ? [codeDef.width] : []), undefined,
       ...restDefs.map((c) => c.width),
       ...cfg.customCols.map((c) => c.width),
-      ...rDays.map(() => 20),
+      ...rDays.map(() => 22),
       ...(withData ? [28, 28, 28, 28] : []),
     ];
     const center: boolean[] = [
@@ -522,7 +559,7 @@ export default function RosterPage() {
       const moved = s.moved_out_at ? ` (ย้ายออก ${fmtThaiShort(s.moved_out_at)})` : "";
       const count = { present: 0, late: 0, leave: 0, absent: 0 };
       const dayCells = rDays.map((d) => {
-        if (!withData) return "";
+        if (!withData || dayCols.find((x) => x.iso === d)?.kind !== "normal") return "";
         const st = attMap.get(`${s.id}|${d}`);
         if (!st) return "";
         count[st] += 1;
@@ -544,7 +581,11 @@ export default function RosterPage() {
       rows.push(head.map(() => ""));
       muted.push(false);
     }
-    return { head, rows, widths, center, muted, nameIdx: codeDef ? 2 : 1 };
+    const nameIdx = codeDef ? 2 : 1;
+    const dayStart = head.length - rDays.length - (withData ? 4 : 0);
+    // ใส่ชื่อวันหยุดไว้ช่องบนซ้ายของกลุ่มที่รวม (ใช้ตอนส่งออก Excel)
+    if (rows.length > 0) segOf.forEach((g, k) => { if (g.merged && k === g.start) rows[0][dayStart + k] = g.label; });
+    return { dayStart, days: dayCols, segOf, head, rows, widths, center, muted, nameIdx };
   }
 
   /* ── ส่งออก Excel (1 ห้อง = 1 ชีต) ── */
@@ -567,9 +608,33 @@ export default function RosterPage() {
       ]);
       top.push([]);
 
-      const aoa = [...top, t.head, ...t.rows];
+      const hasDays = t.days.length > 0;
+      const inDays = (ci: number) => hasDays && ci >= t.dayStart && ci < t.dayStart + t.days.length;
+      // แถวหัวตาราง 2 แถวเมื่อมีวันที่: แถวบน = วันในสัปดาห์ (จ. อ. พ. …), แถวล่าง = เลขวันที่
+      const weekdayRow = t.head.map((h, ci) =>
+        inDays(ci) ? WEEKDAY_SHORT[dow(t.days[ci - t.dayStart].iso)] : h
+      );
+      const dateRow = t.head.map((h, ci) => (inDays(ci) ? h : ""));
+      const headRows = hasDays ? [weekdayRow, dateRow] : [t.head];
+      const aoa = [...top, ...headRows, ...t.rows];
       const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+      const merges: { s: { r: number; c: number }; e: { r: number; c: number } }[] = [];
+      const hr = top.length;
+      const dr = hr + headRows.length;
+      if (hasDays) {
+        t.head.forEach((_, ci) => { if (!inDays(ci)) merges.push({ s: { r: hr, c: ci }, e: { r: hr + 1, c: ci } }); });
+        const done = new Set<Seg>();
+        t.segOf.forEach((g) => {
+          if (!g.merged || done.has(g) || t.rows.length === 0) return;
+          done.add(g);
+          merges.push({ s: { r: dr, c: t.dayStart + g.start }, e: { r: dr + t.rows.length - 1, c: t.dayStart + g.start + g.span - 1 } });
+        });
+      }
+      if (merges.length) ws["!merges"] = merges;
+
       ws["!cols"] = t.head.map((h, ci) => {
+        if (inDays(ci)) return { wch: 4 };
         const longest = Math.max(h.length, ...t.rows.map((r) => (r[ci] ?? "").length));
         return { wch: Math.min(50, Math.max(4, Math.round(longest * 1.2) + 2)) };
       });
@@ -681,15 +746,46 @@ export default function RosterPage() {
                     <table className="roster-table w-full border-collapse text-[11px] text-black">
                       <thead>
                         <tr>
-                          {t.head.map((h, i) => (
-                            <Th key={i} style={t.widths[i] ? { width: t.widths[i], ...(t.widths[i]! <= 28 ? { padding: 0 } : {}) } : undefined}>{h}</Th>
-                          ))}
+                          {t.head.map((h, i) => {
+                            const isDay = t.days.length > 0 && i >= t.dayStart && i < t.dayStart + t.days.length;
+                            const style = t.widths[i] ? { width: t.widths[i], ...(t.widths[i]! <= 28 ? { padding: 0 } : {}) } : undefined;
+                            return isDay ? (
+                              <Th key={i} style={{ ...style, fontSize: 9 }}>{WEEKDAY_SHORT[dow(t.days[i - t.dayStart].iso)]}</Th>
+                            ) : (
+                              <Th key={i} style={style} rowSpan={t.days.length > 0 ? 2 : 1}>{h}</Th>
+                            );
+                          })}
                         </tr>
+                        {t.days.length > 0 && (
+                          <tr>
+                            {t.days.map((d) => (
+                              <Th key={d.iso} style={{ width: 22, padding: 0 }}>{Number(d.iso.slice(8))}</Th>
+                            ))}
+                          </tr>
+                        )}
                       </thead>
                       <tbody>
                         {t.rows.map((r, ri) => (
                           <tr key={ri} style={{ height: cfg.rowH }} className={t.muted[ri] ? "italic text-slate-400" : ""}>
-                            {r.map((c, ci) => <Td key={ci} center={t.center[ci]} nowrap={ci === t.nameIdx}>{c}</Td>)}
+                            {r.map((c, ci) => {
+                              const k = ci - t.dayStart;
+                              if (t.days.length > 0 && k >= 0 && k < t.days.length && t.segOf[k].merged) {
+                                const g = t.segOf[k];
+                                if (k !== g.start || ri !== 0) return null; // ช่องรวม วาดครั้งเดียวที่แถวแรก คลุมทุกแถว
+                                return (
+                                  <td
+                                    key={ci}
+                                    rowSpan={t.rows.length}
+                                    colSpan={g.span}
+                                    className="border border-black bg-slate-100 p-0 text-center align-middle text-[10px] font-semibold"
+                                    style={{ writingMode: "vertical-rl", transform: "rotate(180deg)", printColorAdjust: "exact", WebkitPrintColorAdjust: "exact" }}
+                                  >
+                                    {g.label}
+                                  </td>
+                                );
+                              }
+                              return <Td key={ci} center={t.center[ci]} nowrap={ci === t.nameIdx}>{c}</Td>;
+                            })}
                           </tr>
                         ))}
                       </tbody>
@@ -850,7 +946,7 @@ export default function RosterPage() {
                       <input type="checkbox" checked={cfg.skipWeekends} onChange={(e) => patch({ skipWeekends: e.target.checked })} className="h-3.5 w-3.5 accent-indigo-600" /> ไม่รวมเสาร์-อาทิตย์
                     </label>
                     <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-500">
-                      <input type="checkbox" checked={cfg.skipHolidays} onChange={(e) => patch({ skipHolidays: e.target.checked })} className="h-3.5 w-3.5 accent-indigo-600" /> ไม่รวมวันหยุดนักขัตฤกษ์/วันหยุดโรงเรียน
+                      <input type="checkbox" checked={cfg.skipHolidays} onChange={(e) => patch({ skipHolidays: e.target.checked })} className="h-3.5 w-3.5 accent-indigo-600" /> ซ่อนคอลัมน์วันหยุด (ถ้าไม่ติ๊ก จะแสดงชื่อวันหยุดเป็นข้อความแนวตั้ง)
                     </label>
                   </div>
                 )}
@@ -1019,8 +1115,8 @@ export default function RosterPage() {
 
 /* ───────────────────────── small components ───────────────────────── */
 
-function Th({ children, style }: { children?: React.ReactNode; style?: React.CSSProperties }) {
-  return <th className="border border-black bg-slate-100 px-1 py-1 text-center font-bold" style={style}>{children}</th>;
+function Th({ children, style, rowSpan }: { children?: React.ReactNode; style?: React.CSSProperties; rowSpan?: number }) {
+  return <th rowSpan={rowSpan} className="border border-black bg-slate-100 px-1 py-1 text-center font-bold" style={style}>{children}</th>;
 }
 
 function Td({ children, center, nowrap }: { children?: React.ReactNode; center?: boolean; nowrap?: boolean }) {
