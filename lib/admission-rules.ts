@@ -1,4 +1,4 @@
-// 📁 วางที่: lib/admission-rules.ts  [ใหม่]
+// 📁 วางที่: lib/admission-rules.ts  [ทับของเดิม]
 // กฎตรวจสอบที่ใช้ร่วมกันทั้งหน้าเว็บ (เตือนทันที) และ API (ตรวจซ้ำก่อนบันทึก) — ห้าม import โค้ดฝั่ง server ที่นี่
 
 // ═══ เลขบัตรประชาชน ═══
@@ -108,6 +108,33 @@ export function inZone(addr: { province?: string; amphoe?: string; district?: st
   const only = (a.village_nos ?? "").split(/[,\s]+/).filter(Boolean);
   if (only.length === 0) return true;
   return only.includes(String(addr.village_no ?? "").trim());
+}
+
+// ═══ ตัดสิน “ในเขต / นอกเขต” อัตโนมัติจากข้อมูลที่ผู้ปกครองกรอก ═══
+/** วันตัดสิทธิ์ทะเบียนบ้าน: ต้องมีชื่อในทะเบียนบ้านก่อนวันนี้ (ค่าเริ่มต้น = 17 พ.ค. ย้อนหลัง 2 ปีจากปีที่เปิดเรียน เช่น ปี 2570 → 17 พ.ค. 2568) */
+export const houseCutoffOf = (r: { academic_year: number; house_since_before?: string | null }) =>
+  r.house_since_before || `${r.academic_year - 543 - 2}-05-17`;
+
+export type ZoneDecision = { zone: "in" | "out" | null; reasons: string[]; why: string };
+
+/**
+ * ในเขต = (1) สำเร็จ/กำลังศึกษาชั้นก่อนหน้าที่โรงเรียนวัดเขียนเขต และจะเรียนต่อชั้นถัดไป
+ *      หรือ (2) ทะเบียนบ้านอยู่ในพื้นที่บริการ และมีชื่อในทะเบียนบ้านนั้นก่อนวันตัดสิทธิ์ (ประมาณ 2 ปี)
+ * zone = null → ข้อมูลยังไม่พอจะตัดสิน (ต้องกรอกวันที่ย้ายเข้าทะเบียนบ้านเพิ่ม)
+ */
+export function zoneDecision(p: {
+  addr: { province?: string; amphoe?: string; district?: string; village_no?: string };
+  areas: ZoneArea[]; houseSince?: string | null; sinceBirth?: boolean; birthdate?: string;
+  fromOurSchool?: boolean; cutoff: string;
+}): ZoneDecision {
+  if (p.fromOurSchool) return { zone: "in", reasons: [], why: "สำเร็จการศึกษา/กำลังศึกษาชั้นก่อนหน้าที่โรงเรียนวัดเขียนเขต" };
+  const a = inZone(p.addr, p.areas);
+  if (a === null) return { zone: "out", reasons: ["ระบบยังไม่ได้ตั้งค่าเขตพื้นที่บริการ"], why: "" };
+  if (a === false) return { zone: "out", reasons: ["ที่อยู่ตามทะเบียนบ้านไม่อยู่ในเขตพื้นที่บริการของโรงเรียน"], why: "" };
+  const since = p.sinceBirth ? p.birthdate : p.houseSince;
+  if (!since) return { zone: null, reasons: ["กรอกวันที่ย้ายเข้าทะเบียนบ้านหลังนี้ (หรือเลือก “มีชื่ออยู่ในทะเบียนบ้านนี้ตั้งแต่เกิด”)"], why: "" };
+  if (since >= p.cutoff) return { zone: "out", reasons: [`มีชื่ออยู่ในทะเบียนบ้านหลังนี้ไม่ถึง 2 ปี (ต้องมีชื่อก่อนวันที่ ${thaiDate(p.cutoff)})`], why: "" };
+  return { zone: "in", reasons: [], why: `ทะเบียนบ้านอยู่ในเขตพื้นที่บริการ และมีชื่อก่อนวันที่ ${thaiDate(p.cutoff)}` };
 }
 
 // ═══ ผู้ปกครองเสียชีวิต / ติดต่อไม่ได้ ═══

@@ -4,7 +4,7 @@ export const dynamic = "force-dynamic";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { LEVELS, PROGRAMS, ZONES, STATUS, RESULT, SUBJECTS, DOCS, docsFor, ctxOf, type Level, type Program } from "@/lib/admission-config";
+import { LEVELS, PROGRAMS, LEVEL_PROGRAMS, ZONES, STATUS, RESULT, SUBJECTS, DOCS, docsFor, ctxOf, type Level, type Program } from "@/lib/admission-config";
 import { useAddresses } from "@/lib/thai-address";
 
 const sb = createClient();
@@ -24,6 +24,7 @@ export default function AdmissionAdmin() {
   const [rounds, setRounds] = useState<any[]>([]);
   const [prog, setProg] = useState<Program>("regular");
   const [draft, setDraft] = useState<any>({});
+  useEffect(() => { if (!LEVEL_PROGRAMS[level].includes(prog)) setProg(LEVEL_PROGRAMS[level][0]); }, [level]); // eslint-disable-line
   const [q, setQ] = useState("");
   const [st, setSt] = useState("all");
   const [sel_, setSel] = useState<any>(null);
@@ -154,7 +155,7 @@ export default function AdmissionAdmin() {
     if (!confirm(`คัดลอกเกณฑ์/วันที่/กำหนดการ/ข้อความ ของ ${PROGRAMS[prog]} ไปยังห้องอื่นของ ${LEVELS[level].label} ทั้งหมด?\n(ไม่แตะสวิตช์เปิดรับ/ประกาศ และจำนวนรับ)`)) return;
     const keys = ["open_at", "close_at", "min_age", "max_age", "age_ref_date", "min_gpa", "enforce_rules", "exam_date", "scores_announce_at", "results_announce_at", "report_start", "report_end", "note"];
     const base = Object.fromEntries(keys.map((k) => [k, draft[k] ?? null]));
-    const rows = (Object.keys(PROGRAMS) as Program[]).filter((p) => p !== prog).map((p) => ({ ...base, academic_year: year, level, program: p }));
+    const rows = LEVEL_PROGRAMS[level].filter((p) => p !== prog).map((p) => ({ ...base, academic_year: year, level, program: p }));
     const { error } = await sb.from("admission_rounds").upsert(rows, { onConflict: "academic_year,level,program" });
     if (error) alert(error.message); else { alert("คัดลอกแล้ว"); load(); }
   }
@@ -229,7 +230,7 @@ export default function AdmissionAdmin() {
             <div className={`${box} p-5 space-y-3`}>
               <p className="font-black text-slate-700">3) กำหนดจำนวนรับ แล้วคำนวณอันดับ/ผล</p>
               <div className="grid sm:grid-cols-3 gap-2">
-                {Object.entries(PROGRAMS).flatMap(([p, pl]) => Object.entries(ZONES).map(([z, zl]) => {
+                {LEVEL_PROGRAMS[level].flatMap((p) => Object.entries(ZONES).map(([z, zl]) => { const pl = PROGRAMS[p];
                   const r = rounds.find((x) => x.program === p); const q = z === "in" ? r?.quota_in : r?.quota_out;
                   return <div key={`${p}|${z}`} className="text-xs font-bold text-slate-500 bg-slate-50 rounded-lg p-2">{pl} · {zl} รับ <b className="text-slate-800 text-sm">{q ?? "—"}</b> คน</div>;
                 }))}
@@ -257,7 +258,7 @@ export default function AdmissionAdmin() {
         {tab === "round" && (
           <div className="space-y-4">
             <div className="flex gap-2 flex-wrap items-center">
-              {(Object.keys(PROGRAMS) as Program[]).map((p) => {
+              {LEVEL_PROGRAMS[level].map((p) => {
                 const r = rounds.find((x) => x.program === p);
                 return <button key={p} onClick={() => setProg(p)} className={`px-4 py-2.5 rounded-xl border-2 text-sm font-black ${prog === p ? "bg-indigo-600 border-indigo-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>{PROGRAMS[p]} {r ? (r.is_open ? "🟢" : "⚪") : "➕"}</button>;
               })}
@@ -279,7 +280,8 @@ export default function AdmissionAdmin() {
                   {draft.enforce_rules === false ? "⬜ ไม่ผ่านเกณฑ์: เตือนเฉยๆ แต่ยังสมัครได้" : "🚫 ไม่ผ่านเกณฑ์: ห้ามสมัคร (ระบบเตือนและบล็อกการส่ง)"}</button></div>
 
               <div><p className="text-xs font-black text-slate-500 mb-2">👥 จำนวนรับ</p>
-                <div className="grid sm:grid-cols-4 gap-3">{D("quota_in", "ในเขต (คน)", "number")}{D("quota_out", "นอกเขต (คน)", "number")}</div></div>
+                <div className="grid sm:grid-cols-4 gap-3">{D("quota_in", "ในเขต (คน)", "number")}{D("quota_out", "นอกเขต (คน)", "number")}{D("house_since_before", "ทะเบียนบ้านต้องมีชื่อก่อนวันที่ (นับ “ในเขต”)", "date", "sm:col-span-2")}</div>
+                <p className="text-xs text-slate-400 mt-1">เว้นว่าง = 17 พ.ค. ย้อนหลัง 2 ปีจากปีที่เปิดเรียน (ปี 2570 → 17 พ.ค. 2568) · หมู่/ตำบลที่ถือว่าในเขต ตั้งที่แท็บ “เขตพื้นที่บริการ”</p></div>
 
               <div><p className="text-xs font-black text-slate-500 mb-2">🗓️ กำหนดการ (แสดงให้ผู้สมัครเห็น)</p>
                 <div className="grid sm:grid-cols-3 gap-3">
@@ -346,13 +348,27 @@ export default function AdmissionAdmin() {
                 {[["เลขบัตร", sel_.idcard], ["วันเกิด", sel_.birthdate], ["โทรนักเรียน", sel_.student_phone], ["GPA", sel_.gpa], ["โรงเรียนเดิม", sel_.prev_school || "-"],
                   ["ผู้ปกครอง", `${sel_.guardian?.name ?? "-"} (${sel_.guardian?.relationship ?? "-"}) ${sel_.guardian?.phone ?? ""}`],
                   ["ที่อยู่", `${sel_.address?.house_no ?? ""} ม.${sel_.address?.village_no ?? "-"} ต.${sel_.address?.district ?? ""} อ.${sel_.address?.amphoe ?? ""} จ.${sel_.address?.province ?? ""} ${sel_.address?.zipcode ?? ""}`],
-                  ["โรคประจำตัว/แพ้อาหาร", `${sel_.congenital_disease || "-"} / ${sel_.food_allergy || "-"}`]].map(([k, v]) => (
+                  ["โรคประจำตัว/แพ้อาหาร", `${sel_.congenital_disease || "-"} / ${sel_.food_allergy || "-"}`],
+                  ["สิทธิ์ที่ระบบตัดสิน", `${sel_.zone === "in" ? "ในเขต" : "นอกเขต"}${sel_.from_our_school ? " (กำลังเรียน/จบชั้นก่อนหน้าที่ รร.นี้)" : ""}`],
+                  ["ย้ายเข้าทะเบียนบ้านเมื่อ", sel_.house_since ? `${sel_.house_since}${sel_.extra?.house_since_birth === "1" ? " (อยู่ตั้งแต่เกิด)" : ""}` : "-"],
+                  ["รร.เดิม ตำบล/อำเภอ/จังหวัด", [sel_.extra?.prev_school_district, sel_.extra?.prev_school_amphoe, sel_.extra?.prev_school_province].filter(Boolean).join(" / ") || "-"],
+                  ["เคยเรียน รร.นี้", sel_.extra?.ours_level || sel_.extra?.ours_year || sel_.extra?.ours_student_id ? `ชั้น ${sel_.extra?.ours_level ?? "-"} · พ.ศ. ${sel_.extra?.ours_year ?? "-"} · เลขประจำตัว ${sel_.extra?.ours_student_id ?? "-"}` : "-"],
+                  ...(sel_.talent_type ? [["ความสามารถพิเศษ", sel_.talent_type]] : []),
+                  ...(sel_.level === "m1" && sel_.program === "mep" ? [
+                    ["รายได้ บิดา/มารดา/ผู้ปกครอง", `${sel_.extra?.father_income || "-"} / ${sel_.extra?.mother_income || "-"} / ${sel_.extra?.guardian_income || "-"} บาท`],
+                    ["สถานะบิดามารดา · คำรับรอง", `${sel_.extra?.marital || "-"} · ${sel_.extra?.support_ready === "1" ? "พร้อมสนับสนุน" : "ไม่ได้รับรอง"} / ${sel_.extra?.care_ready === "1" ? "มีเวลาดูแล" : "ไม่ได้รับรอง"}`]] : []),
+                ].map(([k, v]) => (
                   <div key={k as string} className="bg-slate-50 rounded-lg p-2"><div className="text-slate-400 font-bold">{k}</div><div className="font-bold text-slate-700">{String(v)}</div></div>
                 ))}
               </div>
 
               <div className="space-y-1.5">
                 <p className="font-black text-slate-700">เอกสาร</p>
+                {(() => { const x = sel_.admission_documents.find((y: any) => y.doc_type === "application_form"); return (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border-2 border-indigo-200 bg-indigo-50 px-3 py-2">
+                    <p className="font-bold text-indigo-800 text-xs">📄 ใบสมัคร (ระบบสร้างให้อัตโนมัติ)</p>
+                    {x ? <button onClick={() => openFile(x.onedrive_path)} className="text-[11px] font-black px-2 py-1 rounded-lg border border-indigo-300 text-indigo-700 bg-white">ดูไฟล์</button> : <span className="text-[11px] font-black text-amber-600">ยังไม่ได้สร้าง</span>}
+                  </div>); })()}
                 {docsFor(ctxOf(sel_)).map((d) => {
                   const x = sel_.admission_documents.find((y: any) => y.doc_type === d.key);
                   if (!x && !d.required) return null;

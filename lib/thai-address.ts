@@ -1,4 +1,4 @@
-// 📁 วางที่: lib/thai-address.ts  [ใหม่]
+// 📁 วางที่: lib/thai-address.ts  [ของเดิม ไม่เปลี่ยน]
 "use client";
 import { useEffect, useState } from "react";
 

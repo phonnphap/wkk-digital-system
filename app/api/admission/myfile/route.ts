@@ -1,4 +1,4 @@
-// 📁 วางที่: app/api/admission/myfile/route.ts  [ใหม่]
+// 📁 วางที่: app/api/admission/myfile/route.ts  [ของเดิม ไม่เปลี่ยน]
 import { NextResponse } from "next/server";
 import { db, graphToken, odUrl, limited, clientIp } from "@/lib/admission-server";
 

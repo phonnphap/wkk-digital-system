@@ -1,57 +1,96 @@
 // 📁 วางที่: lib/admission-config.ts  [ทับของเดิม]
 export type Level = "p1" | "m1" | "m4";
-export type Program = "regular" | "mep" | "iep";
+export type Program = "regular" | "mep" | "iep" | "msp" | "sci" | "mathen" | "talent";
 export type Zone = "in" | "out";
 
-export const LEVELS: Record<Level, { label: string; code: string; prev: string }> = {
-  p1: { label: "ป.1", code: "P1", prev: "อนุบาล/ศูนย์เด็กเล็กเดิม" },
-  m1: { label: "ม.1", code: "M1", prev: "ป.6" },
-  m4: { label: "ม.4", code: "M4", prev: "ม.3" },
+export const SCHOOL = {
+  name: "โรงเรียนวัดเขียนเขต", tambon: "บึงยี่โถ", amphoe: "ธัญบุรี", province: "ปทุมธานี", zipcode: "12130",
+  area: "สำนักงานเขตพื้นที่การศึกษาประถมศึกษาปทุมธานี เขต 2",
 };
-export const PROGRAMS: Record<Program, string> = { regular: "ห้องเรียนปกติ", mep: "MEP", iep: "IEP" };
+
+export const LEVELS: Record<Level, { label: string; full: string; code: string; prev: string }> = {
+  p1: { label: "ป.1", full: "ชั้นประถมศึกษาปีที่ 1", code: "P1", prev: "ชั้นอนุบาลปีที่ 3" },
+  m1: { label: "ม.1", full: "ชั้นมัธยมศึกษาปีที่ 1", code: "M1", prev: "ชั้นประถมศึกษาปีที่ 6" },
+  m4: { label: "ม.4", full: "ชั้นมัธยมศึกษาปีที่ 4", code: "M4", prev: "ชั้นมัธยมศึกษาปีที่ 3" },
+};
+
+export const PROGRAMS: Record<Program, string> = {
+  regular: "ห้องเรียนปกติ", mep: "MEP", iep: "IEP", msp: "MSP",
+  sci: "วิทย์-คณิต นวัตกรรมและเทคโนโลยี", mathen: "คณิตศาสตร์–ภาษาอังกฤษ", talent: "ความสามารถพิเศษ",
+};
+/** ชื่อโฟลเดอร์ใน OneDrive (สั้น ไม่มีอักขระต้องห้าม) */
+export const PROGRAM_FOLDER: Record<Program, string> = {
+  regular: "ห้องเรียนปกติ", mep: "MEP", iep: "IEP", msp: "MSP", sci: "วิทย์-คณิต", mathen: "คณิต-อังกฤษ", talent: "ความสามารถพิเศษ",
+};
+/** ห้อง/แผนการเรียนที่เปิดรับของแต่ละระดับ (ตามใบสมัครกระดาษ ปีการศึกษา 2570) */
+export const LEVEL_PROGRAMS: Record<Level, Program[]> = {
+  p1: ["regular", "mep", "iep"],
+  m1: ["regular", "mep", "iep", "msp", "talent"],
+  m4: ["sci", "mathen", "talent"],
+};
+export const TALENTS = ["ด้านดนตรีไทย", "ด้านขับร้องเพลงไทย", "ด้านนาฏศิลป์ไทย", "ด้านขับร้องเพลงไทยลูกทุ่ง"];
 export const ZONES: Record<Zone, string> = { in: "ในเขต", out: "นอกเขต" };
 
-/** OneDrive: general@khienkhet.ac.th → สมัครเรียน/{ระดับ}/{ห้อง}/{เขต}/{เลขที่ใบสมัคร_ชื่อ_สกุล}/{เอกสาร} */
+/** OneDrive (general@khienkhet.ac.th):
+ *  สมัครเรียน/{ระดับ}/{ห้อง}/{ในเขต|นอกเขต}/{เลขที่ใบสมัคร}_{ชื่อ}_{สกุล}/{เลขที่ใบสมัคร}_{ชื่อ}_{สกุล}_{NN}_{ชื่อเอกสาร}.{นามสกุลไฟล์} */
 export const ODRIVE_ROOT = "สมัครเรียน";
 export const folderFor = (l: Level, p: Program, z: Zone) =>
-  [ODRIVE_ROOT, LEVELS[l].label, PROGRAMS[p], ZONES[z]].join("/");
+  [ODRIVE_ROOT, LEVELS[l].label, PROGRAM_FOLDER[p], ZONES[z]].join("/");
 
-export type DocCtx = { level: Level; zone: Zone; father_status?: string; mother_status?: string };
-type Doc = { key: string; label: string; req: (c: DocCtx) => boolean; show?: (c: DocCtx) => boolean };
-const isP = (st?: string, v?: string) => (st ?? "alive") === v;
-const bothGone = (c: DocCtx) => !isP(c.father_status, "alive") && !isP(c.mother_status, "alive");
+export type DocCtx = {
+  level: Level; zone: Zone; program?: Program;
+  father_status?: string; mother_status?: string; guardian_is?: string;
+};
+type Doc = {
+  key: string; label: string; n: string; short: string;               // n = ลำดับในชื่อไฟล์, short = ชื่อสั้นในชื่อไฟล์
+  req: (c: DocCtx) => boolean; show?: (c: DocCtx) => boolean; labelFor?: (c: DocCtx) => string;
+};
+const alive = (st?: string) => (st ?? "alive") === "alive";
+const is = (st: string | undefined, v: string) => (st ?? "alive") === v;
+const bothGone = (c: DocCtx) => !alive(c.father_status) && !alive(c.mother_status);
+const special = (c: DocCtx) => ["mep", "iep", "msp"].includes(c.program ?? "");
 
 export const DOCS: Doc[] = [
-  { key: "photo", label: "รูปถ่ายนักเรียน 1.5 นิ้ว (ไม่เกิน 6 เดือน)", req: () => true },
-  { key: "house_student", label: "สำเนาทะเบียนบ้านนักเรียน", req: () => true },
-  { key: "birth_cert", label: "สำเนาสูติบัตรนักเรียน", req: () => true },
-  { key: "idcard_student", label: "สำเนาบัตรประชาชนนักเรียน", req: (c) => c.level !== "p1" },
-  { key: "transcript_front", label: "ระเบียนผลการเรียน (ปพ.1) ด้านหน้า", req: (c) => c.level !== "p1" },
-  { key: "transcript_back", label: "ระเบียนผลการเรียน (ปพ.1) ด้านหลัง", req: (c) => c.level !== "p1" },
-  { key: "house_inzone", label: "ทะเบียนบ้านที่อยู่ในเขตบริการ (ผู้ปกครอง/ญาติ)", req: (c) => c.zone === "in" },
-  // บิดา: มีชีวิต = แนบได้ (ไม่บังคับ) · เสียชีวิต = มรณบัตร · ติดต่อไม่ได้ = ทะเบียนราษฎร์
-  { key: "house_father", label: "สำเนาทะเบียนบ้านบิดา", req: () => false, show: (c) => isP(c.father_status, "alive") },
-  { key: "idcard_father", label: "สำเนาบัตรประชาชนบิดา", req: () => false, show: (c) => isP(c.father_status, "alive") },
-  { key: "death_father", label: "สำเนามรณบัตรบิดา", req: () => true, show: (c) => isP(c.father_status, "dead") },
-  { key: "registry_father", label: "ทะเบียนราษฎร์/ทะเบียนบ้านที่แสดงว่าบิดาติดต่อไม่ได้-ทอดทิ้ง", req: () => true, show: (c) => isP(c.father_status, "lost") },
-  { key: "house_mother", label: "สำเนาทะเบียนบ้านมารดา", req: () => false, show: (c) => isP(c.mother_status, "alive") },
-  { key: "idcard_mother", label: "สำเนาบัตรประชาชนมารดา", req: () => false, show: (c) => isP(c.mother_status, "alive") },
-  { key: "death_mother", label: "สำเนามรณบัตรมารดา", req: () => true, show: (c) => isP(c.mother_status, "dead") },
-  { key: "registry_mother", label: "ทะเบียนราษฎร์/ทะเบียนบ้านที่แสดงว่ามารดาติดต่อไม่ได้-ทอดทิ้ง", req: () => true, show: (c) => isP(c.mother_status, "lost") },
-  { key: "house_guardian", label: "สำเนาทะเบียนบ้านผู้ปกครอง", req: () => false },
-  { key: "idcard_guardian", label: "สำเนาบัตรประชาชนผู้ปกครอง", req: () => false },
-  { key: "guardian_proof", label: "หนังสือรับรองการเป็นผู้ปกครอง / หนังสือมอบอำนาจ (บิดามารดาไม่อยู่ทั้งคู่)", req: () => true, show: bothGone },
-  { key: "extra", label: "เอกสารอื่น ๆ (เช่น ใบเปลี่ยนชื่อ, เกียรติบัตร)", req: () => false },
+  { key: "photo", n: "01", short: "รูปถ่าย", label: "รูปถ่ายนักเรียน 1.5 นิ้ว (ถ่ายมาแล้วไม่เกิน 6 เดือน)", req: () => true },
+  { key: "house_student", n: "02", short: "ทะเบียนบ้านนักเรียน", label: "สำเนาทะเบียนบ้านนักเรียน", req: () => true },
+  { key: "birth_cert", n: "03", short: "สูติบัตร", label: "สำเนาสูติบัตรนักเรียน", req: () => true },
+  { key: "idcard_student", n: "04", short: "บัตรประชาชนนักเรียน", label: "สำเนาบัตรประชาชนนักเรียน", req: (c) => c.level !== "p1" },
+  { key: "prev_cert", n: "05", short: "หนังสือรับรองสถานศึกษาเดิม", label: "หนังสือรับรองจากสถานศึกษาเดิม", req: () => true, show: (c) => c.level === "p1" },
+  { key: "transcript_p7", n: "06", short: "ปพ7", label: "ใบรับรองการศึกษา (ปพ.7)", req: () => true, show: (c) => c.level === "m1",
+    labelFor: (c) => special(c) ? "ระเบียนแสดงผลการเรียน (ปพ.7) ที่แสดงผลการเรียนระดับชั้น ป.4-5" : "ใบรับรองการศึกษา (ปพ.7)" },
+  { key: "transcript_front", n: "06", short: "ปพ1_หน้า", label: "ระเบียนแสดงผลการเรียน (ปพ.1) ด้านหน้า", req: () => true, show: (c) => c.level === "m4" },
+  { key: "transcript_back", n: "07", short: "ปพ1_หลัง", label: "ระเบียนแสดงผลการเรียน (ปพ.1) ด้านหลัง", req: () => true, show: (c) => c.level === "m4" },
+  // บิดา/มารดา: มีชีวิต = ทะเบียนบ้าน+บัตรประชาชน · เสียชีวิต = มรณบัตร · ติดต่อไม่ได้/ทอดทิ้ง = ทะเบียนราษฎร์
+  { key: "house_father", n: "10", short: "ทะเบียนบ้านบิดา", label: "สำเนาทะเบียนบ้านบิดา", req: () => true, show: (c) => alive(c.father_status) },
+  { key: "idcard_father", n: "11", short: "บัตรประชาชนบิดา", label: "สำเนาบัตรประชาชนบิดา", req: () => true, show: (c) => alive(c.father_status) },
+  { key: "death_father", n: "12", short: "มรณบัตรบิดา", label: "สำเนามรณบัตรบิดา", req: () => true, show: (c) => is(c.father_status, "dead") },
+  { key: "registry_father", n: "13", short: "ทะเบียนราษฎร์บิดา", label: "ทะเบียนราษฎร์/ทะเบียนบ้านที่แสดงว่าบิดาติดต่อไม่ได้-ทอดทิ้ง", req: () => true, show: (c) => is(c.father_status, "lost") },
+  { key: "house_mother", n: "14", short: "ทะเบียนบ้านมารดา", label: "สำเนาทะเบียนบ้านมารดา", req: () => true, show: (c) => alive(c.mother_status) },
+  { key: "idcard_mother", n: "15", short: "บัตรประชาชนมารดา", label: "สำเนาบัตรประชาชนมารดา", req: () => true, show: (c) => alive(c.mother_status) },
+  { key: "death_mother", n: "16", short: "มรณบัตรมารดา", label: "สำเนามรณบัตรมารดา", req: () => true, show: (c) => is(c.mother_status, "dead") },
+  { key: "registry_mother", n: "17", short: "ทะเบียนราษฎร์มารดา", label: "ทะเบียนราษฎร์/ทะเบียนบ้านที่แสดงว่ามารดาติดต่อไม่ได้-ทอดทิ้ง", req: () => true, show: (c) => is(c.mother_status, "lost") },
+  // ผู้ปกครองที่ไม่ใช่บิดา/มารดา
+  { key: "house_guardian", n: "20", short: "ทะเบียนบ้านผู้ปกครอง", label: "สำเนาทะเบียนบ้านผู้ปกครอง (กรณีนักเรียนไม่ได้อยู่กับบิดามารดา)", req: () => true, show: (c) => c.guardian_is === "other" },
+  { key: "idcard_guardian", n: "21", short: "บัตรประชาชนผู้ปกครอง", label: "สำเนาบัตรประชาชนผู้ปกครอง (กรณีนักเรียนไม่ได้อยู่กับบิดามารดา)", req: () => true, show: (c) => c.guardian_is === "other" },
+  { key: "guardian_proof", n: "22", short: "หนังสือรับรองผู้ปกครอง", label: "หนังสือรับรองการเป็นผู้ปกครอง / หนังสือมอบอำนาจ (บิดามารดาไม่อยู่ทั้งคู่)", req: () => true, show: bothGone },
+  { key: "extra", n: "30", short: "เอกสารอื่น", label: "เอกสารอื่น ๆ (เช่น ใบเปลี่ยนชื่อ, เกียรติบัตรความสามารถพิเศษ)", req: () => false },
 ];
 
-/** รายการเอกสารที่ต้องแสดงสำหรับใบสมัครนี้ (ขึ้นกับระดับ/เขต/สถานะบิดามารดา) */
+/** ชื่อต่อท้ายไฟล์ เช่น "01_รูปถ่าย" */
+export const docFileStem = (key: string) => {
+  const d = DOCS.find((x) => x.key === key);
+  return d ? `${d.n}_${d.short}` : key;
+};
+
+/** รายการเอกสารที่ต้องแสดงสำหรับใบสมัครนี้ */
 export const docsFor = (c: DocCtx) =>
-  DOCS.filter((d) => !d.show || d.show(c)).map((d) => ({ ...d, required: d.req(c) }));
+  DOCS.filter((d) => !d.show || d.show(c)).map((d) => ({ ...d, label: d.labelFor?.(c) ?? d.label, required: d.req(c) }));
 
 /** ดึง context จากแถวใบสมัครในฐานข้อมูล */
 export const ctxOf = (a: any): DocCtx => ({
-  level: a.level, zone: a.zone,
+  level: a.level, zone: a.zone, program: a.program,
   father_status: a.father?.status ?? a.father_status, mother_status: a.mother?.status ?? a.mother_status,
+  guardian_is: a.guardian?.is ?? a.guardian_is,
 });
 
 /** วิชาที่สอบ — ปรับได้ตามจริง */

@@ -42,6 +42,16 @@ function levelFromPercent(pct: number): { level: number; label: string } {
   if (pct >= 50) return { level: 1, label: "ผ่าน" };
   return { level: 0, label: "ไม่ผ่าน" };
 }
+// แปลงเกรด -> ระดับ 0..3 (แก้เกณฑ์ตรงนี้ได้)
+function levelFromGrade(grade: string | undefined): number | null {
+  if (!grade || grade === "-") return null;
+  const g = Number(grade);
+  if (Number.isNaN(g)) return 0;          // ร, มส, มผ ฯลฯ
+  if (g >= 3.5) return 3;
+  if (g >= 2.5) return 2;
+  if (g >= 1) return 1;
+  return 0;
+}
 
 export default function ScoreSheetAssessmentTool({
   sectionId, assessmentType, title, classroomLabel, subjectTitle, items, maxPerItem,
@@ -232,6 +242,44 @@ setGradeMap(gm);
     }
   }
 
+  // ★ คำนวณจากเกรดอัตโนมัติ
+async function autoFromGrade(onlyEmpty: boolean) {
+  if (readOnly) return;
+  const msg = onlyEmpty
+    ? "คำนวณคะแนนจากเกรด เฉพาะนักเรียนที่ยังไม่มีคะแนน ?"
+    : "คำนวณคะแนนจากเกรดให้นักเรียนทุกคน (ทับคะแนนเดิม) ?";
+  if (!confirm(msg + "\n(แก้รายคนภายหลังได้)")) return;
+
+  const next: ScoreMap = { ...scores };
+  const changed: string[] = [];
+
+  students.forEach(s => {
+    const hasData = Object.keys(scores[s.id] ?? {}).length > 0;
+    if (onlyEmpty && hasData) return;
+    const level = levelFromGrade(gradeMap[s.id]);
+    if (level === null) return;                       // ยังไม่มีเกรด -> ข้าม
+    const v = Math.min(maxPerItem, level);
+    const row: Record<string, number> = {};
+    items.forEach(it => { row[it.key] = v; });
+    next[s.id] = row;
+    changed.push(s.id);
+  });
+
+  if (changed.length === 0) {
+    alert("ไม่มีนักเรียนที่ต้องคำนวณ (อาจยังไม่มีเกรด หรือมีคะแนนอยู่แล้ว)");
+    return;
+  }
+  setScores(next);
+  setSaving(true);
+  try {
+    await Promise.all(changed.map(id => postRow(id, next[id])));
+  } catch (e: any) {
+    alert("บันทึกไม่สำเร็จ: " + (e?.message ?? "unknown error"));
+  } finally {
+    setSaving(false);
+  }
+}
+
   const rows = useMemo(() => {
     return students.map(s => {
       const rowScores = scores[s.id] ?? {};
@@ -300,6 +348,26 @@ setGradeMap(gm);
             </button>
           ))}
           <span className="text-slate-400 font-bold text-m">แล้วค่อยคลิกแก้รายคนที่ต่างออกไปในตารางด้านล่าง</span>
+          <div className="w-full flex items-center gap-2 flex-wrap pt-2 border-t border-fuchsia-100">
+  <span className="font-black text-indigo-700 text-base">🤖 ประเมินจากเกรดอัตโนมัติ:</span>
+  <button
+    onClick={() => autoFromGrade(true)}
+    disabled={saving}
+    className="px-3 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white font-black text-m"
+  >
+    เฉพาะคนที่ยังไม่มีคะแนน
+  </button>
+  <button
+    onClick={() => autoFromGrade(false)}
+    disabled={saving}
+    className="px-3 py-2 rounded-xl bg-white border-2 border-indigo-300 hover:bg-indigo-50 disabled:opacity-50 text-indigo-600 font-black text-m"
+  >
+    ทับทุกคน
+  </button>
+  <span className="text-slate-400 font-bold text-m">
+    เกรด 3.5–4 = 3 · 2.5–3 = 2 · 1–2 = 1 · 0/ร/มส = 0
+  </span>
+</div>
         </div>
       )}
 

@@ -227,11 +227,13 @@ export default function RegisterPage() {
   async function save() {
     const rows = buildRows(); if (typeof rows === "string") return setMsg({ ok: false, lines: [rows] });
     setBusy(true); const lines: string[] = []; let ok = true;
+    const { data: t0 } = await supabase.rpc("server_now");
     for (let i = 0; i < rows.length; i += 200) {
       const { data, error } = await supabase.rpc("import_assets", { p_rows: rows.slice(i, i + 200), p_dry: false });
       if (error) { lines.push(error.message); ok = false; break; }
       (data as { ok: boolean; msg: string }[]).forEach((r) => { lines.push(r.msg); if (!r.ok) ok = false; });
     }
+    if (t0) await supabase.rpc("tag_source", { p_label: "เพิ่มผ่านหน้าทะเบียนคุม", p_since: t0 });
     setMsg({ ok, lines: ok ? ["บันทึกแล้ว", ...lines] : lines }); setBusy(false); setChecked(false);
     if (ok) { setF({ ...EMPTY, location: f.location, category: f.category, fy: f.fy, vendor_name: f.vendor_name, vendor_address: f.vendor_address, vendor_phone: f.vendor_phone, fund_type: f.fund_type, acquire_method: f.acquire_method, acquired: f.acquired }); load(); }
   }
@@ -350,6 +352,11 @@ export default function RegisterPage() {
                 </div>
               )}
               <Card g={g} cats={cats} locs={locs} asOf={new Date(asOf)} />
+              <p className="no-print px-3 pb-2 text-[11px] text-slate-400">
+                เพิ่มโดย {[...new Set(g.map((r) => (r.created_by_email ? String(r.created_by_email).split("@")[0] : "")).filter(Boolean))].join(", ") || "ไม่ทราบ"}
+                {" · "}ที่มา {[...new Set(g.map((r) => r.source_label).filter(Boolean))].join(", ") || "ไม่ระบุ"}
+                {g[0].created_at ? ` · ${new Date(g[0].created_at).toLocaleDateString("th-TH")}` : ""}
+              </p>
             </div>
           ))}
         </div>

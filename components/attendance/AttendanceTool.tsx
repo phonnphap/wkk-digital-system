@@ -87,6 +87,10 @@ function shiftMonth(month: string, delta: number) {
 function cellKey(colKey: string, studentId: string) {
   return `${colKey}#${studentId}`;
 }
+function localTodayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 type MenuState =
   | { type: "cell"; x: number; y: number; colKey: string; studentId: string }
@@ -286,9 +290,10 @@ if (ids.length > 0) {
   (c: Col) => !!holidays[c.date] && !movedInOf(c), // มีเรียนชดเชยเข้ามา = ไม่ล็อก
   [holidays, movedInOf]
 );
+const isFutureCol = useCallback((c: Col) => c.date > localTodayStr(), []);
 const isLocked = useCallback(
-  (c: Col) => c.locked || !!movedAwayOf(c) || isHolidayCol(c),
-  [movedAwayOf, isHolidayCol]
+  (c: Col) => c.locked || !!movedAwayOf(c) || isHolidayCol(c) || isFutureCol(c),
+  [movedAwayOf, isHolidayCol, isFutureCol]
 );
 
   const colByKey = useMemo(() => new Map(cols.map(c => [c.key, c])), [cols]);
@@ -325,13 +330,15 @@ const isLocked = useCallback(
     markDirty(colKey);
   }
   function clearColumn(colKey: string) {
-    setStatusMap(prev => {
-      const next = { ...prev };
-      students.forEach(s => { delete next[cellKey(colKey, s.id)]; });
-      return next;
-    });
-    markDirty(colKey);
-  }
+  const hasAny = students.some(s => statusMap[cellKey(colKey, s.id)]);
+  if (!hasAny) return;
+  setStatusMap(prev => {
+    const next = { ...prev };
+    students.forEach(s => { delete next[cellKey(colKey, s.id)]; });
+    return next;
+  });
+  markDirty(colKey);
+}
   function pullFromReference(col: Col) {
     const ref = homeroom[col.date];
     const hasAny = !!ref && students.some(s => ref[s.id]);
@@ -350,42 +357,54 @@ const isLocked = useCallback(
 
   /* ---------------- บันทึก ---------------- */
   async function handleSave() {
-    if (readOnly) return; 
-    setError("");
-    const targets = cols.filter(c => dirty.has(c.key) && !isLocked(c) && c.entryId);
-    if (targets.length === 0) return;
+  if (readOnly) return;
+  setError("");
 
-    for (const c of targets) {
-      const missing = students.filter(s => !statusMap[cellKey(c.key, s.id)]);
-      if (missing.length > 0) {
-        setError(`วันที่ ${formatThaiDate(c.date)}${c.slot ? ` คาบ ${c.slot}` : ""}: ยังไม่ได้เช็กชื่อ ${missing.length} คน กรุณาเลือกสถานะให้ครบทุกคน`);
-        return;
-      }
-    }
+  const dirtyCols = cols.filter(c => dirty.has(c.key) && !isLocked(c) && c.entryId);
+  if (dirtyCols.length === 0) return;
 
-    setSaving(true);
-    try {
-      for (const c of targets) {
-        const records = students.map(s => ({
-          student_id: s.id,
-          status: statusMap[cellKey(c.key, s.id)],
-          note: noteMap[cellKey(c.key, s.id)] || undefined,
-        }));
-        const res = await fetch("/api/subject-attendance", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ timetable_entry_id: c.entryId, attendance_date: c.date, records, created_by: currentUserId }),
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error ?? "บันทึกไม่สำเร็จ");
-      }
-      setDirty(new Set());
-      setSaved(true);
-    } catch (err: any) {
-      setError(err?.message ?? "เกิดข้อผิดพลาดไม่ทราบสาเหตุ");
-    } finally {
-      setSaving(false);
-    }
+  const targets: Col[] = [];
+  const incomplete: string[] = [];
+  for (const c of dirtyCols) {
+    const missing = students.filter(s => !statusMap[cellKey(c.key, s.id)]);
+    if (missing.length === 0) targets.push(c);
+    else incomplete.push(`${formatThaiDate(c.date)}${c.slot ? ` คาบ ${c.slot}` : ""} (ขาด ${missing.length} คน)`);
   }
+  if (targets.length === 0) {
+    setError(`ยังเช็กชื่อไม่ครบ: ${incomplete.join(", ")} กรุณาเลือกสถานะให้ครบทุกคน`);
+    return;
+  }
+
+  setSaving(true);
+  try {
+    for (const c of targets) {
+      const records = students.map(s => ({
+        student_id: s.id,
+        status: statusMap[cellKey(c.key, s.id)],
+        note: noteMap[cellKey(c.key, s.id)] || undefined,
+      }));
+      const res = await fetch("/api/subject-attendance", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ timetable_entry_id: c.entryId, attendance_date: c.date, records, created_by: currentUserId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? "บันทึกไม่สำเร็จ");
+    }
+    setDirty(prev => {
+      const n = new Set(prev);
+      targets.forEach(c => n.delete(c.key));
+      return n;
+    });
+    setSaved(true);
+    if (incomplete.length > 0) {
+      setError(`บันทึกแล้ว แต่ยังมีคาบที่ไม่ครบ ไม่ได้บันทึก: ${incomplete.join(", ")}`);
+    }
+  } catch (err: any) {
+    setError(err?.message ?? "เกิดข้อผิดพลาดไม่ทราบสาเหตุ");
+  } finally {
+    setSaving(false);
+  }
+}
 
   /* ---------------- สลับคาบ ---------------- */
   function openSwap(col: Col) {
@@ -472,7 +491,7 @@ const isLocked = useCallback(
 
   const monthReschedules = reschedules.filter(r => r.original_date.startsWith(month) || r.new_date.startsWith(month));
   const activeCols = cols.filter(c => !c.locked);
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = localTodayStr();
 
   if (students.length === 0) {
     return (

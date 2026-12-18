@@ -272,15 +272,21 @@ export default function RegisterImportPage() {
 
   async function run() {
     const ops = chosen.map((p) => {
-      if (p.kind === "create") return { op: "create", location: p.locName, category: p.cat, code: p.code, note: p.line.note, ...fields(p.line) };
-      return { op: "update", id: String(p.asset!.id), code: p.kind === "rename" ? p.code : "", category: p.kind === "rename" ? p.cat : "", ...(upd ? fields(p.line) : {}) };
+      if (p.kind === "create") return { op: "create", src: `ทะเบียนคุม: ${p.line.file} › ${p.line.sheet}`, location: p.locName, category: p.cat, code: p.code, note: p.line.note, ...fields(p.line) };
+      return { op: "update", src: `ทะเบียนคุม: ${p.line.file} › ${p.line.sheet}`, id: String(p.asset!.id), code: p.kind === "rename" ? p.code : "", category: p.kind === "rename" ? p.cat : "", ...(upd ? fields(p.line) : {}) };
     });
     if (!ops.length) return;
     setBusy(true); const out: { ok: boolean; msg: string }[] = [];
-    for (let i = 0; i < ops.length; i += 100) {
-      const { data, error } = await supabase.rpc("register_sync", { p_ops: ops.slice(i, i + 100) });
-      if (error) { out.push({ ok: false, msg: error.message }); break; }
-      (data as { ok: boolean; msg: string }[]).forEach((r) => out.push(r));
+    const runs: { s: number; e: number; label: string }[] = [];
+    ops.forEach((o, i) => { const last = runs[runs.length - 1]; if (last && last.label === o.src) last.e = i + 1; else runs.push({ s: i, e: i + 1, label: o.src }); });
+    outer: for (const g of runs) {
+      const { data: t0 } = await supabase.rpc("server_now"); // ถ้ายังไม่ได้รัน provenance.sql จะข้ามการติดป้าย
+      for (let i = g.s; i < g.e; i += 100) {
+        const { data, error } = await supabase.rpc("register_sync", { p_ops: ops.slice(i, Math.min(i + 100, g.e)) });
+        if (error) { out.push({ ok: false, msg: error.message }); if (t0) await supabase.rpc("tag_source", { p_label: g.label, p_since: t0 }); break outer; }
+        (data as { ok: boolean; msg: string }[]).forEach((r) => out.push(r));
+      }
+      if (t0) await supabase.rpc("tag_source", { p_label: g.label, p_since: t0 });
     }
     setRes(out); setBusy(false); load();
   }

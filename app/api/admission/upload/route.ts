@@ -1,7 +1,7 @@
-// 📁 วางที่: app/api/admission/upload/route.ts  [ไฟล์เดิมจากรอบก่อน (ไม่เปลี่ยน)]
+// 📁 วางที่: app/api/admission/upload/route.ts  [ทับของเดิม]
 import { NextResponse } from "next/server";
 import { db, graphToken, odUrl, safe, limited, clientIp } from "@/lib/admission-server";
-import { DOCS, folderFor } from "@/lib/admission-config";
+import { DOCS, folderFor, docFileStem } from "@/lib/admission-config";
 
 export const runtime = "nodejs";
 const out = (ok: boolean, error?: string, status = ok ? 200 : 400) =>
@@ -27,7 +27,11 @@ export async function POST(req: Request) {
   if (!app) return out(false, "ไม่พบใบสมัคร", 404);
   if (["approved", "rejected"].includes(app.status)) return out(false, "ใบสมัครนี้ปิดการแก้ไขแล้ว", 403);
 
-  const path = `${folderFor(app.level, app.program, app.zone)}/${app.application_no}_${safe(app.first_name)}_${safe(app.last_name)}/${docType}.${ext}`;
+  // ชื่อไฟล์: {เลขใบสมัคร}_{ชื่อ}_{สกุล}_{NN}_{ชื่อเอกสาร}.{ext}  เช่น 7020012_สมชาย_ใจดี_01_รูปถ่าย.jpg
+  const who = `${app.application_no}_${safe(app.first_name)}_${safe(app.last_name)}`;
+  const path = `${folderFor(app.level, app.program, app.zone)}/${who}/${who}_${docFileStem(docType)}.${ext}`;
+  const { data: old } = await db.from("admission_documents").select("onedrive_path")
+    .eq("application_id", id).eq("doc_type", docType).maybeSingle();
 
   try {
     const res = await fetch(odUrl(path, ":/content?@microsoft.graph.conflictBehavior=replace"), {
@@ -42,6 +46,11 @@ export async function POST(req: Request) {
   } catch (e) {
     console.error("[admission upload]", e);
     return out(false, "ระบบจัดเก็บไฟล์ขัดข้อง กรุณาลองใหม่", 502);
+  }
+
+  // เปลี่ยนชนิดไฟล์ (เช่น jpg → pdf) ให้ลบไฟล์เก่าออก ไม่ให้ค้างในโฟลเดอร์
+  if (old?.onedrive_path && old.onedrive_path !== path) {
+    fetch(odUrl(old.onedrive_path), { method: "DELETE", headers: { Authorization: `Bearer ${await graphToken()}` } }).catch(() => {});
   }
 
   const { error } = await db.from("admission_documents").upsert({

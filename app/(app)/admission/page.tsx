@@ -5,16 +5,17 @@ export const dynamic = "force-dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
-  LEVELS, PROGRAMS, ZONES, STATUS, RESULT, docsFor, ctxOf,
+  LEVELS, PROGRAMS, ZONES, STATUS, RESULT, LEVEL_PROGRAMS, TALENTS, SCHOOL, docsFor, ctxOf,
   type Level, type Program, type Zone,
 } from "@/lib/admission-config";
 import {
   thaiIdState, ageProblem, gpaProblem, calcAge, ageRefOf, thaiDate, parentNameProblem,
-  studentPrefixProblem, inZone, PARENT_STATUS, type ZoneArea,
+  studentPrefixProblem, inZone, zoneDecision, houseCutoffOf, PARENT_STATUS, type ZoneArea,
 } from "@/lib/admission-rules";
 import { useAddresses, searchAddr, addrExists, type AddrRow, type AddrField } from "@/lib/thai-address";
 
 const sb = createClient();
+const MAX_MB = 4;
 const inp = "w-full mt-1 bg-white border-2 rounded-xl px-3 py-2.5 text-sm font-medium focus:outline-none";
 const bc = (s?: "ok" | "bad" | "warn") => s === "ok" ? "border-green-400 focus:border-green-500" : s === "bad" ? "border-red-400 focus:border-red-500" : s === "warn" ? "border-amber-400" : "border-blue-200 focus:border-blue-500";
 const post = (url: string, body: any) =>
@@ -67,7 +68,8 @@ function DocUploader({ app, docs, onDone }: { app: any; docs: any[]; onDone: () 
     if (!f) return;
     setErr("");
     const s = await shrink(f);
-    if (s.size > 4 * 1024 * 1024) return setErr("ไฟล์ใหญ่เกิน 4MB");
+    if (s.size > MAX_MB * 1024 * 1024)
+      return setErr(`ไฟล์ “${f.name}” ขนาด ${(s.size / 1048576).toFixed(1)} MB ใหญ่เกิน ${MAX_MB} MB — ${f.type === "application/pdf" ? "กรุณาย่อไฟล์ PDF หรือถ่ายเอกสารเป็นรูปแทน" : "กรุณาเลือกรูปที่เล็กลง"}`);
     setPending((p) => ({ ...p, [key]: { file: s, url: URL.createObjectURL(s) } }));
   }
   const cancel = (key: string) => setPending((p) => { const n = { ...p }; if (n[key]) URL.revokeObjectURL(n[key].url); delete n[key]; return n; });
@@ -100,13 +102,18 @@ function DocUploader({ app, docs, onDone }: { app: any; docs: any[]; onDone: () 
 
   return (
     <div className="space-y-2">
+      <div className="bg-amber-50 border-2 border-amber-200 rounded-xl px-4 py-2.5 text-xs font-bold text-amber-800 leading-relaxed">
+        📎 ขนาดไฟล์ <b>ไม่เกิน {MAX_MB} MB ต่อไฟล์</b> · รองรับ <b>JPG, PNG, PDF</b><br />
+        รูปถ่ายจากมือถือระบบย่อให้อัตโนมัติ · ไฟล์ PDF ที่ใหญ่เกิน {MAX_MB} MB ให้ย่อไฟล์ หรือถ่ายเอกสารเป็นรูปแทน
+      </div>
       {err && <p className="text-sm font-bold text-red-600 bg-red-50 border border-red-200 rounded-xl px-3 py-2">{err}</p>}
       {docsFor(ctxOf(app)).map((d) => {
         const x = map[d.key]; const p = pending[d.key]; const t = thumbs[d.key];
         return (
           <div key={d.key} className={`rounded-xl border-2 p-3 ${p ? "border-blue-300 bg-blue-50" : x?.status === "bad" ? "border-orange-300 bg-orange-50" : x?.status === "ok" ? "border-green-200 bg-green-50" : "border-slate-200 bg-white"}`}>
             <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="text-sm font-bold text-slate-700">{d.label}{d.required && <b className="text-red-500"> *</b>}</div>
+              <div className="text-sm font-bold text-slate-700">{d.label}{d.required && <b className="text-red-500"> *</b>}
+                <span className="block text-[10px] font-bold text-slate-400">JPG / PNG / PDF · ไม่เกิน {MAX_MB} MB</span></div>
               <div className="flex items-center gap-2">
                 {x && !p && <span className="text-xs font-black text-slate-500">{x.status === "ok" ? "✅ ผ่าน" : x.status === "bad" ? "⚠️ ต้องแก้ไข" : "⏳ รอตรวจ"}</span>}
                 {x && !p && <button type="button" onClick={() => view(d.key)} className="text-xs font-black px-2.5 py-1.5 rounded-lg border-2 border-slate-200 bg-white text-slate-600">👁️ ดูไฟล์</button>}
@@ -134,7 +141,6 @@ function DocUploader({ app, docs, onDone }: { app: any; docs: any[]; onDone: () 
           </div>
         );
       })}
-      <p className="text-xs text-slate-400">รองรับ PDF, JPG, PNG · ไฟล์ละไม่เกิน 4MB (รูปถ่ายจากมือถือระบบย่อให้อัตโนมัติ)</p>
       {box && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setBox(null)}>
           <div className="bg-white rounded-2xl p-3 max-w-3xl w-full max-h-[92vh] overflow-auto" onClick={(e) => e.stopPropagation()}>
@@ -169,6 +175,16 @@ function Status({ init, banner }: { init?: { idcard: string; birthdate: string }
     alert("ส่งเอกสารที่แก้ไขให้เจ้าหน้าที่ตรวจอีกครั้งแล้ว"); go();
   }
 
+  async function printForm() {
+    const w = window.open("", "_blank", "width=900,height=700");   // เปิดทันทีก่อน await กัน popup blocker
+    if (w) w.document.write("<p style='font-family:sans-serif;padding:20px'>⏳ กำลังสร้างใบสมัคร...</p>");
+    const r = await post("/api/admission/form", { applicationId: d.app.id, token: d.app.edit_token, store: false });
+    if (!r.ok) { w?.close(); return alert(r.error); }
+    if (!w) return alert("เบราว์เซอร์บล็อก popup กรุณาอนุญาต popup แล้วลองใหม่");
+    w.document.open(); w.document.write(r.html); w.document.close();
+    w.onload = () => { w.focus(); w.print(); };
+  }
+
   const a = d?.app;
   const missing = a ? docsFor(ctxOf(a)).filter((x) => x.required && !d.docs.some((y: any) => y.doc_type === x.key)) : [];
   const idS = thaiIdState(idcard);
@@ -194,7 +210,10 @@ function Status({ init, banner }: { init?: { idcard: string; birthdate: string }
               <p className="font-black text-slate-800 text-lg">{a.prefix}{a.first_name} {a.last_name}</p>
               <p className="text-slate-500 text-sm">เลขที่ใบสมัคร {a.application_no} · {LEVELS[a.level as Level].label} · {PROGRAMS[a.program as Program]} · {ZONES[a.zone as Zone]}</p>
             </div>
-            <Badge cfg={STATUS[a.status]} />
+            <div className="flex items-center gap-2 flex-wrap">
+              <Badge cfg={STATUS[a.status]} />
+              <button onClick={printForm} className="px-3 py-1.5 rounded-lg border-2 border-slate-200 bg-white text-slate-700 text-xs font-black hover:bg-slate-50">🖨️ พิมพ์ใบสมัคร</button>
+            </div>
           </div>
           <div className="p-5 space-y-4">
             {d.note && <p className="text-sm bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-blue-800 font-bold">📢 {d.note}</p>}
@@ -318,16 +337,16 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
   const [areas, setAreas] = useState<ZoneArea[]>([]);
   const [level, setLevel] = useState<Level>("m1");
   const [program, setProgram] = useState<Program>("regular");
-  const [zone, setZone] = useState<Zone>("in");
-  const [f, setF] = useState<Record<string, string>>({ race: "ไทย", nationality: "ไทย", religion: "พุทธ", father_status: "alive", mother_status: "alive" });
+  const [f, setF] = useState<Record<string, string>>({ race: "ไทย", nationality: "ไทย", religion: "พุทธ", father_status: "alive", mother_status: "alive", guardian_is: "father" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const setMany = (o: Record<string, string>) => setF((p) => ({ ...p, ...o }));
   const set = (k: string, v: string) => setMany({ [k]: v });
+  const chooseLevel = (l: Level) => { setLevel(l); if (!LEVEL_PROGRAMS[l].includes(program)) setProgram(LEVEL_PROGRAMS[l][0]); };
 
   useEffect(() => {
-    sb.from("admission_rounds").select("*").then(({ data }) => setRounds(data ?? []));
-    sb.from("admission_zone_areas").select("province,amphoe,district,village_nos").then(({ data }) => setAreas(data ?? []));
+    sb.from("admission_rounds").select("*").then(({ data }: any) => setRounds(data ?? []));
+    sb.from("admission_zone_areas").select("province,amphoe,district,village_nos").then(({ data }: any) => setAreas(data ?? []));
   }, []);
 
   const roundOf = (l: Level, p: Program) => rounds.filter((r) => r.level === l && r.program === p).sort((a, b) => b.academic_year - a.academic_year)[0];
@@ -337,6 +356,8 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
   };
   const rnd = roundOf(level, program);
   const enforce = rnd?.enforce_rules !== false;
+  const lv = LEVELS[level];
+  const isMepM1 = level === "m1" && program === "mep";
 
   // ── ตรวจแบบทันที ──
   const idS = thaiIdState(f.idcard ?? "");
@@ -345,12 +366,27 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
     ? (() => { const a = calcAge(f.birthdate, ageRefOf(rnd)); return `อายุ ณ ${thaiDate(ageRefOf(rnd))} = ${a.years} ปี ${a.months} เดือน — ผ่านเกณฑ์`; })() : null;
   const gpaMsg = f.gpa && rnd ? gpaProblem(f.gpa, rnd) : null;
   const pre = studentPrefixProblem(f.prefix ?? "", f.sex ?? "", level);
+
+  // ผู้ปกครอง: คือบิดา / มารดา / บุคคลอื่น
+  const gSel = f.guardian_is ?? "father";
+  const gIs = (gSel === "father" && f.father_status !== "alive") || (gSel === "mother" && f.mother_status !== "alive") ? "other" : gSel;
+  const G = gIs === "father" ? { name: f.father_name, occ: f.father_occ, phone: f.father_phone, rel: "บิดา" }
+    : gIs === "mother" ? { name: f.mother_name, occ: f.mother_occ, phone: f.mother_phone, rel: "มารดา" }
+    : { name: f.guardian_name, occ: f.guardian_occ, phone: f.guardian_phone, rel: f.guardian_rel };
   const fe = f.father_status !== "unknown" ? parentNameProblem(f.father_name ?? "", "father") : null;
   const me = f.mother_status !== "unknown" ? parentNameProblem(f.mother_name ?? "", "mother") : null;
-  const ge = parentNameProblem(f.guardian_name ?? "", "guardian");
+  const ge = gIs === "other" ? parentNameProblem(f.guardian_name ?? "", "guardian") : null;
+
+  // ที่อยู่ + ตัดสินในเขต/นอกเขตอัตโนมัติ
+  const ourFlag = f.from_our_school === "1";
   const addrFilled = !!(f.district && f.amphoe && f.province);
   const addrOk = addrFilled && addrExists(rows, f.district, f.amphoe, f.province);
-  const zoneRes = addrOk ? inZone({ province: f.province, amphoe: f.amphoe, district: f.district, village_no: f.village_no }, areas) : null;
+  const addr = { province: f.province, amphoe: f.amphoe, district: f.district, village_no: f.village_no };
+  const addrInArea = addrOk ? inZone(addr, areas) : null;
+  const needSince = !ourFlag && addrOk && addrInArea === true;
+  const cutoff = rnd ? houseCutoffOf(rnd) : "";
+  const zd = rnd && (ourFlag || (addrOk && f.village_no))
+    ? zoneDecision({ addr, areas, houseSince: f.house_since, sinceBirth: f.house_since_birth === "1", birthdate: f.birthdate, fromOurSchool: ourFlag, cutoff }) : null;
 
   const problems: string[] = [];
   if (idS === "bad") problems.push("เลขประจำตัวประชาชนไม่ถูกต้อง");
@@ -361,12 +397,16 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
   if (me) problems.push(`ชื่อมารดา: ${me}`);
   if (ge) problems.push(`ชื่อผู้ปกครอง: ${ge}`);
   if (addrFilled && !addrOk) problems.push("ที่อยู่ ตำบล/อำเภอ/จังหวัด ต้องเลือกจากรายการที่ระบบแนะนำ");
-  if (zone === "in" && zoneRes === false) problems.push("ที่อยู่ไม่อยู่ในเขตบริการ — ต้องสมัครแบบนอกเขต");
-  if (!open(level, program)) problems.push("ห้องนี้ยังไม่เปิดรับสมัคร");
+  if (zd && zd.zone === null) problems.push(zd.reasons[0]);
+  if (!open(level, program)) problems.push("ห้อง/แผนนี้ยังไม่เปิดรับสมัคร");
 
   const T = (k: string, label: string, o: { req?: boolean; type?: string; span?: string; attrs?: any; hint?: React.ReactNode; st?: "ok" | "bad" | "warn" } = {}) => (
     <label className={`block text-sm font-bold text-slate-600 ${o.span ?? ""}`}>{label}{o.req && <b className="text-red-500"> *</b>}
       <input className={`${inp} ${bc(o.st)}`} type={o.type ?? "text"} value={f[k] ?? ""} onChange={(e) => set(k, e.target.value)} {...o.attrs} />{o.hint}</label>
+  );
+  const Chk = (k: string, label: string, onChange?: (on: boolean) => void) => (
+    <label className="flex items-start gap-2 text-sm font-bold text-slate-700 cursor-pointer sm:col-span-3">
+      <input type="checkbox" className="mt-1 w-4 h-4 accent-blue-600" checked={f[k] === "1"} onChange={(e) => (onChange ? onChange(e.target.checked) : set(k, e.target.checked ? "1" : ""))} />{label}</label>
   );
   const Pick = ({ items, val, on }: { items: [string, string][]; val: string; on: (v: any) => void }) => (
     <div className="flex gap-2 flex-wrap">
@@ -384,7 +424,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
         <label className="block text-sm font-bold text-slate-600">สถานะ{label}
           <select className={`${inp} ${bc()}`} value={st} onChange={(ev) => set(`${role}_status`, ev.target.value)}>
             {Object.entries(PARENT_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-        {st !== "unknown" && T(`${role}_name`, `ชื่อ-สกุล${label} (ระบุคำนำหน้า)`, { span: st === "alive" ? "" : "sm:col-span-2", st: e ? "bad" : f[`${role}_name`] ? "ok" : undefined, hint: e ? <Hint kind="bad" t={e} /> : undefined })}
+        {st !== "unknown" && T(`${role}_name`, `ชื่อ-สกุล${label} (ระบุคำนำหน้า)`, { req: true, span: st === "alive" ? "" : "sm:col-span-2", st: e ? "bad" : f[`${role}_name`] ? "ok" : undefined, hint: e ? <Hint kind="bad" t={e} /> : undefined })}
         {st === "alive" && T(`${role}_occ`, `อาชีพ${label}`)}
         {st === "alive" && T(`${role}_phone`, `โทร${label}`, { attrs: { maxLength: 10, inputMode: "tel" } })}
         {st === "dead" && <p className="sm:col-span-3 text-xs font-bold text-orange-600">ต้องแนบสำเนามรณบัตรของ{label}ในขั้นตอนอัปโหลดเอกสาร</p>}
@@ -393,40 +433,59 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
     );
   };
 
-  const required: [string, string][] = [["idcard", "เลขประจำตัวประชาชน"], ["prefix", "คำนำหน้า"], ["first_name", "ชื่อ"], ["last_name", "นามสกุล"],
-    ["birthdate", "วันเกิด"], ["sex", "เพศ"], ["student_phone", "เบอร์โทรนักเรียน"], ["gpa", "เกรดเฉลี่ย"], ["house_no", "บ้านเลขที่"],
-    ["village_no", "หมู่ที่ (ไม่มีใส่ -)"], ["district", "ตำบล"], ["amphoe", "อำเภอ"], ["province", "จังหวัด"], ["zipcode", "รหัสไปรษณีย์"],
-    ["guardian_name", "ชื่อผู้ปกครอง"], ["guardian_phone", "เบอร์ผู้ปกครอง"], ["guardian_rel", "ความเกี่ยวข้อง"]];
-
   async function submit() {
-    const miss = required.find(([k]) => !f[k]?.trim());
+    const need: [string, string][] = [["idcard", "เลขประจำตัวประชาชน"], ["prefix", "คำนำหน้า"], ["first_name", "ชื่อ"], ["last_name", "นามสกุล"],
+      ["birthdate", "วันเกิด"], ["sex", "เพศ"], ["student_phone", "เบอร์โทรนักเรียน"], ["gpa", "เกรดเฉลี่ย"], ["house_no", "บ้านเลขที่"],
+      ["village_no", "หมู่ที่ (ไม่มีใส่ -)"], ["district", "ตำบล"], ["amphoe", "อำเภอ"], ["province", "จังหวัด"], ["zipcode", "รหัสไปรษณีย์"]];
+    if (f.father_status !== "unknown") need.push(["father_name", "ชื่อบิดา"]);
+    if (f.mother_status !== "unknown") need.push(["mother_name", "ชื่อมารดา"]);
+    if (gIs === "other") need.push(["guardian_name", "ชื่อผู้ปกครอง"], ["guardian_phone", "เบอร์ผู้ปกครอง"], ["guardian_rel", "ความเกี่ยวข้องกับนักเรียน"]);
+    else need.push([`${gIs}_phone`, gIs === "father" ? "เบอร์โทรบิดา (บิดาเป็นผู้ปกครอง)" : "เบอร์โทรมารดา (มารดาเป็นผู้ปกครอง)"]);
+    if (program === "talent") need.push(["talent_type", "ประเภทความสามารถพิเศษ"]);
+    if (isMepM1) need.push(["marital", "สถานะของบิดามารดา/ผู้ปกครอง"]);
+    const miss = need.find(([k]) => !f[k]?.trim());
     if (miss) return setErr(`กรุณากรอก “${miss[1]}”`);
-    if (!/^0\d{9}$/.test(f.student_phone) || !/^0\d{9}$/.test(f.guardian_phone)) return setErr("เบอร์โทรต้องเป็นตัวเลข 10 หลักขึ้นต้นด้วย 0");
+    if (isMepM1 && (f.support_ready !== "1" || f.care_ready !== "1")) return setErr("ห้อง MEP: ต้องติ๊กรับรองทั้ง 2 ข้อของผู้ปกครอง (พร้อมสนับสนุนค่าใช้จ่าย / มีเวลาดูแลนักเรียน)");
+    if (!/^0\d{9}$/.test(f.student_phone) || !/^0\d{9}$/.test(G.phone ?? "")) return setErr("เบอร์โทรต้องเป็นตัวเลข 10 หลักขึ้นต้นด้วย 0");
+    if (!zd?.zone) return setErr("ระบบยังตัดสินสิทธิ์ในเขต/นอกเขตไม่ได้ กรุณากรอกที่อยู่และข้อมูลทะเบียนบ้านให้ครบ");
     setBusy(true); setErr("");
     const r = await post("/api/admission/apply", {
-      level, program, zone, ...f,
+      level, program, ...f,
+      talent_type: f.talent_type, from_our_school: ourFlag, house_since: f.house_since,
       address: Object.fromEntries(["house_no", "village_no", "village", "road", "alley", "district", "amphoe", "province", "zipcode"].map((k) => [k, f[k] ?? ""])),
       father: { name: f.father_name, occupation: f.father_occ, phone: f.father_phone, status: f.father_status },
       mother: { name: f.mother_name, occupation: f.mother_occ, phone: f.mother_phone, status: f.mother_status },
-      guardian: { name: f.guardian_name, occupation: f.guardian_occ, phone: f.guardian_phone, relationship: f.guardian_rel },
+      guardian: { is: gIs, name: G.name, occupation: G.occ, phone: G.phone, relationship: G.rel },
+      extra: Object.fromEntries(["prev_school_district", "prev_school_amphoe", "prev_school_province", "ever_ours", "ours_level", "ours_year", "ours_student_id",
+        "house_since_birth", "father_income", "mother_income", "guardian_income", "marital", "support_ready", "care_ready"].map((k) => [k, f[k] ?? ""])),
     });
     setBusy(false);
     if (!r.ok) return setErr(r.error);
+    post("/api/admission/form", { applicationId: r.id, token: r.edit_token, store: true }).catch(() => {}); // สร้าง PDF ใบสมัครเก็บลง OneDrive
     onDone(f.idcard, f.birthdate, r.application_no);
   }
 
-  const lv = LEVELS[level];
-  const anyOpen = (l: Level) => (Object.keys(PROGRAMS) as Program[]).some((p) => open(l, p));
+  const anyOpen = (l: Level) => LEVEL_PROGRAMS[l].some((p) => open(l, p));
+  const areaText = areas.map((a) => `ต.${a.district}${a.village_nos ? ` หมู่ที่ ${a.village_nos.split(/[,\s]+/).filter(Boolean).join(", ")}` : ""} อ.${a.amphoe} จ.${a.province}`).join(" และ ");
+
   return (
     <div className="space-y-5">
       <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
         <div><p className="text-sm font-black text-slate-700 mb-2">สมัครระดับชั้น</p>
-          <Pick items={(Object.keys(LEVELS) as Level[]).map((l) => [l, `${LEVELS[l].label}${anyOpen(l) ? "" : " (ปิดรับ)"}`])} val={level} on={setLevel} /></div>
-        <div><p className="text-sm font-black text-slate-700 mb-2">ประเภทห้องเรียน</p>
-          <Pick items={(Object.keys(PROGRAMS) as Program[]).map((p) => [p, `${PROGRAMS[p]}${open(level, p) ? "" : " (ปิดรับ)"}`])} val={program} on={setProgram} /></div>
-        <div><p className="text-sm font-black text-slate-700 mb-2">ที่อยู่ตามทะเบียนบ้านนักเรียน</p>
-          <Pick items={Object.entries(ZONES)} val={zone} on={setZone} />
-          <p className="text-xs text-slate-400 mt-1.5">ในเขต = ที่อยู่ตามทะเบียนบ้านอยู่ในเขตบริการของโรงเรียน · นอกเขต = อยู่นอกเขตบริการ (ระบบจะตรวจจากที่อยู่ที่กรอกด้านล่าง)</p></div>
+          <Pick items={(Object.keys(LEVELS) as Level[]).map((l) => [l, `${LEVELS[l].label}${anyOpen(l) ? "" : " (ปิดรับ)"}`])} val={level} on={chooseLevel} /></div>
+        <div><p className="text-sm font-black text-slate-700 mb-2">{level === "m4" ? "แผนการเรียน" : "ประเภทห้องเรียน"}</p>
+          <Pick items={LEVEL_PROGRAMS[level].map((p) => [p, `${PROGRAMS[p]}${open(level, p) ? "" : " (ปิดรับ)"}`])} val={program} on={setProgram} />
+          {program === "talent" && (
+            <label className="block text-sm font-bold text-slate-600 mt-3">ประเภทความสามารถพิเศษ<b className="text-red-500"> *</b>
+              <select className={`${inp} ${bc()}`} value={f.talent_type ?? ""} onChange={(e) => set("talent_type", e.target.value)}>
+                <option value="">เลือก...</option>{TALENTS.map((t) => <option key={t}>{t}</option>)}</select></label>
+          )}</div>
+
+        <div className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 space-y-1">
+          <p className="text-sm font-black text-slate-700">เขตพื้นที่บริการของโรงเรียน</p>
+          <p className="text-xs font-bold text-slate-600">{areaText || "—"}</p>
+          <p className="text-xs text-slate-500">ระบบจะตัดสินให้เองว่าสมัครแบบ <b>ในเขต</b> หรือ <b>นอกเขต</b> จากข้อมูลที่กรอก — นักเรียนในเขต คือ (1) มีชื่อในทะเบียนบ้านในเขตพื้นที่บริการ{cutoff ? ` ก่อนวันที่ ${thaiDate(cutoff)} (ไม่น้อยกว่า 2 ปี)` : " ไม่น้อยกว่า 2 ปี"} หรือ (2) กำลังศึกษา/สำเร็จการศึกษา{lv.prev} จาก{SCHOOL.name} และต้องการเรียนต่อ{lv.full}</p>
+        </div>
 
         {rnd && (
           <div className="bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 space-y-1.5">
@@ -478,23 +537,29 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
           <AddrInput label="รหัสไปรษณีย์" field="zipcode" f={f} setMany={setMany} rows={rows} />
         </div>
         {addrFilled && !addrOk && <Hint kind="bad" t="❌ ไม่พบ ตำบล/อำเภอ/จังหวัด ชุดนี้ในฐานข้อมูล กรุณาเลือกจากรายการที่ระบบแนะนำ" />}
-        {addrOk && zone === "in" && zoneRes === false && (
-          <div className="bg-red-50 border-2 border-red-300 rounded-xl p-3 flex items-center justify-between gap-3 flex-wrap">
-            <p className="text-sm font-black text-red-700">⚠️ ที่อยู่นี้ไม่อยู่ในเขตบริการของโรงเรียน กรุณาสมัครแบบ “นอกเขต”</p>
-            <button type="button" onClick={() => setZone("out")} className="px-4 py-2 rounded-xl bg-red-600 text-white text-sm font-black">เปลี่ยนเป็นสมัครแบบนอกเขต</button>
+
+        {needSince && (
+          <div className="grid sm:grid-cols-3 gap-3 border-2 border-blue-100 rounded-xl p-3 bg-blue-50/40">
+            <p className="sm:col-span-3 text-xs font-bold text-blue-800">ที่อยู่นี้อยู่ในพื้นที่บริการ — ระบบต้องตรวจว่ามีชื่ออยู่ในทะเบียนบ้านหลังนี้นานพอหรือไม่ (ดูวันที่ย้ายเข้าได้จากทะเบียนบ้านนักเรียน)</p>
+            {Chk("house_since_birth", "นักเรียนมีชื่ออยู่ในทะเบียนบ้านหลังนี้ตั้งแต่เกิด")}
+            {f.house_since_birth !== "1" && T("house_since", "วันที่ย้ายเข้าทะเบียนบ้านหลังนี้", { req: true, type: "date" })}
           </div>
         )}
-        {addrOk && zone === "out" && zoneRes === true && (
-          <div className="bg-green-50 border-2 border-green-300 rounded-xl p-3 flex items-center justify-between gap-3 flex-wrap">
-            <p className="text-sm font-black text-green-700">ℹ️ ที่อยู่นี้อยู่ในเขตบริการของโรงเรียน สมัครแบบ “ในเขต” ได้</p>
-            <button type="button" onClick={() => setZone("in")} className="px-4 py-2 rounded-xl bg-green-600 text-white text-sm font-black">เปลี่ยนเป็นสมัครแบบในเขต</button>
-          </div>
-        )}
-        {addrOk && zone === "in" && zoneRes === true && <Hint kind="ok" t="✅ ที่อยู่อยู่ในเขตบริการของโรงเรียน" />}
+
+        {/* ผลตัดสินในเขต/นอกเขต */}
+        {zd?.zone === "in" && <div className="bg-green-50 border-2 border-green-300 rounded-xl px-4 py-3"><p className="text-sm font-black text-green-700">✅ สมัครแบบ “ในเขตพื้นที่บริการ”</p><p className="text-xs font-bold text-green-700">{zd.why}</p></div>}
+        {zd?.zone === "out" && <div className="bg-amber-50 border-2 border-amber-300 rounded-xl px-4 py-3"><p className="text-sm font-black text-amber-700">ℹ️ สมัครแบบ “นอกเขตพื้นที่บริการ”</p>{zd.reasons.map((r, i) => <p key={i} className="text-xs font-bold text-amber-700">เหตุผล: {r}</p>)}<p className="text-xs text-amber-700 mt-1">หากข้อมูลที่กรอกไม่ถูกต้อง ให้แก้ไขด้านบน/ด้านล่าง ระบบจะตัดสินใหม่ทันที</p></div>}
+        {!zd && <p className="text-xs font-bold text-slate-400">กรอกที่อยู่ (รวมหมู่ที่) และข้อมูลการศึกษาให้ครบ ระบบจะตรวจสิทธิ์ ในเขต/นอกเขต ให้อัตโนมัติ</p>}
 
         <h3 className="font-black text-slate-800 pt-2">🎓 การศึกษา</h3>
         <div className="grid sm:grid-cols-3 gap-3">
-          {T("prev_school", `โรงเรียนเดิม (${lv.prev})`)}
+          {Chk("from_our_school", `กำลังศึกษา/สำเร็จการศึกษา${lv.prev} จาก${SCHOOL.name}`, (on) =>
+            setMany(on ? { from_our_school: "1", prev_school: SCHOOL.name, prev_school_district: SCHOOL.tambon, prev_school_amphoe: SCHOOL.amphoe, prev_school_province: SCHOOL.province }
+              : { from_our_school: "", prev_school: "", prev_school_district: "", prev_school_amphoe: "", prev_school_province: "" }))}
+          {T("prev_school", `โรงเรียนที่สำเร็จ/กำลังศึกษา${lv.prev}`, { span: "sm:col-span-3" })}
+          {T("prev_school_district", "ตำบล/แขวง (โรงเรียนเดิม)")}{T("prev_school_amphoe", "อำเภอ/เขต")}{T("prev_school_province", "จังหวัด")}
+          {!ourFlag && Chk("ever_ours", `เคยเข้าเรียนที่${SCHOOL.name} (แต่ย้ายออก)`)}
+          {(ourFlag || f.ever_ours === "1") && <>{T("ours_level", "ระดับชั้นที่เคยเรียน (เช่น ม.3/4)")}{T("ours_year", "พ.ศ. ที่ออก/จบ")}{T("ours_student_id", "เลขประจำตัวนักเรียนเดิม")}</>}
           {T("gpa", level === "p1" ? "เกรดเฉลี่ย (ถ้ามี ใส่ 0)" : "เกรดเฉลี่ยสะสม (GPA)", {
             req: true, type: "number", attrs: { step: "0.01", min: 0, max: 4 }, st: gpaMsg ? "bad" : undefined,
             hint: gpaMsg ? <Hint kind="bad" t={`❌ ${gpaMsg}${enforce ? " — ไม่ผ่านเกณฑ์ ไม่สามารถสมัครได้" : " (เจ้าหน้าที่จะพิจารณา)"}`} /> : undefined,
@@ -507,13 +572,38 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
           {ParentBlock({ role: "father", label: "บิดา" })}
           {ParentBlock({ role: "mother", label: "มารดา" })}
           {(f.father_status !== "alive" && f.mother_status !== "alive") && <p className="sm:col-span-3 text-xs font-bold text-orange-600">บิดามารดาไม่อยู่ทั้งคู่ — ต้องแนบหนังสือรับรองการเป็นผู้ปกครอง/หนังสือมอบอำนาจ ในขั้นตอนอัปโหลดเอกสาร</p>}
-          <div className="sm:col-span-3 grid sm:grid-cols-3 gap-3 border border-slate-100 rounded-xl p-3">
-            {T("guardian_name", "ชื่อ-สกุลผู้ปกครอง (ระบุคำนำหน้า)", { req: true, st: ge ? "bad" : f.guardian_name ? "ok" : undefined, hint: ge ? <Hint kind="bad" t={ge} /> : <Hint kind="info" t="เช่น นายสมชาย ใจดี / นางสมหญิง ใจดี / ร.ต.อ.สมศักดิ์ ใจดี" /> })}
-            {T("guardian_occ", "อาชีพผู้ปกครอง")}
-            {T("guardian_phone", "โทรผู้ปกครอง", { req: true, attrs: { maxLength: 10, inputMode: "tel" } })}
-            {T("guardian_rel", "ความเกี่ยวข้องกับนักเรียน", { req: true })}
+          <div className="sm:col-span-3 space-y-3 border border-slate-100 rounded-xl p-3">
+            <p className="text-sm font-bold text-slate-600">ผู้ปกครองคือ<b className="text-red-500"> *</b></p>
+            <div className="flex gap-2 flex-wrap">
+              {([["father", "บิดา", f.father_status === "alive"], ["mother", "มารดา", f.mother_status === "alive"], ["other", "บุคคลอื่น", true]] as const).map(([k, l, ok]) => (
+                <button key={k} type="button" disabled={!ok} onClick={() => set("guardian_is", k)}
+                  className={`px-4 py-2.5 rounded-xl border-2 text-sm font-black disabled:opacity-40 ${gIs === k ? "bg-blue-600 border-blue-600 text-white" : "bg-white border-slate-200 text-slate-600"}`}>{l}</button>
+              ))}
+            </div>
+            {gIs !== "other"
+              ? <p className="text-xs font-bold text-slate-500">ใช้ชื่อและเบอร์โทรของ{gIs === "father" ? "บิดา" : "มารดา"}ที่กรอกไว้ด้านบน{G.phone ? "" : " — กรุณากรอกเบอร์โทรให้ครบ"}</p>
+              : <div className="grid sm:grid-cols-3 gap-3">
+                {T("guardian_name", "ชื่อ-สกุลผู้ปกครอง (ระบุคำนำหน้า)", { req: true, st: ge ? "bad" : f.guardian_name ? "ok" : undefined, hint: ge ? <Hint kind="bad" t={ge} /> : <Hint kind="info" t="เช่น นายสมชาย ใจดี / นางสมหญิง ใจดี / ร.ต.อ.สมศักดิ์ ใจดี" /> })}
+                {T("guardian_occ", "อาชีพผู้ปกครอง")}
+                {T("guardian_phone", "โทรผู้ปกครอง", { req: true, attrs: { maxLength: 10, inputMode: "tel" } })}
+                {T("guardian_rel", "ความเกี่ยวข้องกับนักเรียน (โปรดระบุ)", { req: true })}
+                <p className="sm:col-span-3 text-xs font-bold text-orange-600">ต้องแนบสำเนาทะเบียนบ้านและบัตรประชาชนของผู้ปกครองในขั้นตอนอัปโหลดเอกสาร</p>
+              </div>}
           </div>
         </div>
+
+        {isMepM1 && (
+          <>
+            <h3 className="font-black text-slate-800 pt-2">📝 ข้อมูลเพิ่มเติม (ห้อง MEP)</h3>
+            <div className="grid sm:grid-cols-3 gap-3">
+              {T("father_income", "รายได้ต่อเดือนของบิดา (บาท)", { type: "number" })}{T("mother_income", "รายได้ต่อเดือนของมารดา (บาท)", { type: "number" })}{T("guardian_income", "รายได้ต่อเดือนของผู้ปกครอง (บาท)", { type: "number" })}
+              <label className="block text-sm font-bold text-slate-600">สถานะของบิดามารดา/ผู้ปกครอง<b className="text-red-500"> *</b>
+                <select className={`${inp} ${bc()}`} value={f.marital ?? ""} onChange={(e) => set("marital", e.target.value)}><option value="">เลือก...</option>{["สมรส", "หย่าร้าง", "โสด"].map((x) => <option key={x}>{x}</option>)}</select></label>
+              {Chk("support_ready", "ผู้ปกครองมีความพร้อมที่จะให้การสนับสนุนค่าใช้จ่ายตลอดเวลาที่ศึกษาอยู่ *")}
+              {Chk("care_ready", "ผู้ปกครองมีเวลาเอาใจใส่ดูแลนักเรียนตลอดเวลาที่ศึกษาอยู่ *")}
+            </div>
+          </>
+        )}
       </div>
 
       {problems.length > 0 && (

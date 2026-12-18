@@ -8,7 +8,7 @@ const COLS: Record<string, string> = { "รหัสเดิม": "code", "ช�
 const rev = (o: Record<string, { text: string } | string>) => Object.fromEntries(Object.entries(o).map(([k, v]) => [typeof v === "string" ? v : v.text, k]));
 const STATUS_TH = rev(STATUSES); const COND_TH = rev(CONDITIONS);
 const lbl = (v: unknown) => (typeof v === "string" ? v : (v as { text: string }).text);
-const BLANK: Record<string, string> = Object.fromEntries([...Object.values(COLS), "note"].map((k) => [k, ""]));
+const BLANK: Record<string, string> = Object.fromEntries([...Object.values(COLS), "note", "src"].map((k) => [k, ""]));
 
 // เลขเดิมหลายเลข: คั่นด้วย , ; หรือขึ้นบรรทัดใหม่ และเขียนเป็นช่วงได้ เช่น ขข 010564–010586/69
 function expandCodes(s: string): string[] {
@@ -50,7 +50,7 @@ export default function ImportPage() {
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]; if (!f) return; setRes([]); setFailIdx([]); setFiles([]); setPrev(null);
     const wb = XLSX.read(await f.arrayBuffer()); const raw = XLSX.utils.sheet_to_json<Record<string, string>>(wb.Sheets[wb.SheetNames[0]], { raw: false, defval: "" });
-    setRows(raw.map((r) => { const o: Record<string, string> = {}; for (const [th, k] of Object.entries(COLS)) o[k] = String(r[th] ?? "").trim(); o.status = STATUS_TH[o.status] ?? o.status; o.condition = COND_TH[o.condition] ?? o.condition; return o; }).filter((o) => o.name));
+    setRows(raw.map((r) => { const o: Record<string, string> = {}; for (const [th, k] of Object.entries(COLS)) o[k] = String(r[th] ?? "").trim(); o.status = STATUS_TH[o.status] ?? o.status; o.condition = COND_TH[o.condition] ?? o.condition; o.src = `นำเข้า Excel: ${f.name}`; return o; }).filter((o) => o.name));
   }
   // นำเข้าไฟล์เช็กลิสต์ประจำห้อง (เลือกได้หลายไฟล์): อ่านเฉพาะแถวที่เลือก "มี"
   async function onChecklists(e: React.ChangeEvent<HTMLInputElement>) {
@@ -67,7 +67,7 @@ export default function ImportPage() {
         if (!category) { bad++; continue; }
         const list = expandCodes(codes); const total = Math.max(Number(qty) || 0, list.length, 1);
         const yr = note.match(/(?<!\d)25(\d{2})(?!\d)/)?.[1]; // ถ้าหมายเหตุมีปี พ.ศ. เช่น 2566 ใช้ 66
-        const base = { ...BLANK, fy: yr ?? fyDef, name, category, location: room, status: STATUS_TH[st] ?? "", condition: COND_TH[cond] ?? "", note };
+        const base = { ...BLANK, src: `เช็กลิสต์: ${f.name}`, fy: yr ?? fyDef, name, category, location: room, status: STATUS_TH[st] ?? "", condition: COND_TH[cond] ?? "", note };
         list.forEach((c) => all.push({ ...base, code: c, qty: "1" }));
         if (total > list.length) all.push({ ...base, code: "", qty: String(total - list.length) });
         n += total;
@@ -86,15 +86,23 @@ export default function ImportPage() {
   }
   async function run() {
     setBusy(true); const out: Res[] = []; const fails: number[] = [];
-    for (let i = 0; i < rows.length; i += 200) {
-      const { data, error } = await supabase.rpc("import_assets", { p_rows: rows.slice(i, i + 200), p_dry: false });
-      if (error) {
-        out.push({ row_no: i + 1, ok: false, msg: error.message });
-        for (let j = i; j < rows.length; j++) fails.push(j);
-        break;
+    // แบ่งเป็นช่วงตามไฟล์ที่มา เพื่อติดป้ายที่มาของแต่ละไฟล์ให้ถูก
+    const runs: { s: number; e: number; label: string }[] = [];
+    rows.forEach((r, i) => { const label = r.src || "นำเข้า (ไม่ระบุไฟล์)"; const last = runs[runs.length - 1]; if (last && last.label === label) last.e = i + 1; else runs.push({ s: i, e: i + 1, label }); });
+    outer: for (const g of runs) {
+      const { data: t0 } = await supabase.rpc("server_now"); // ถ้ายังไม่ได้รัน provenance.sql จะข้ามการติดป้าย
+      for (let i = g.s; i < g.e; i += 200) {
+        const { data, error } = await supabase.rpc("import_assets", { p_rows: rows.slice(i, Math.min(i + 200, g.e)), p_dry: false });
+        if (error) {
+          out.push({ row_no: i + 1, ok: false, msg: error.message });
+          for (let j = i; j < rows.length; j++) fails.push(j);
+          if (t0) await supabase.rpc("tag_source", { p_label: g.label, p_since: t0 });
+          break outer;
+        }
+        // row_no จากฟังก์ชันนับจาก 1 ในแต่ละชุด
+        (data as Res[]).forEach((r) => { out.push({ ...r, row_no: r.row_no + i }); if (!r.ok) fails.push(r.row_no - 1 + i); });
       }
-      // row_no จากฟังก์ชันนับจาก 1 ในแต่ละชุด
-      (data as Res[]).forEach((r) => { out.push({ ...r, row_no: r.row_no + i }); if (!r.ok) fails.push(r.row_no - 1 + i); });
+      if (t0) await supabase.rpc("tag_source", { p_label: g.label, p_since: t0 });
     }
     setFailIdx(fails); setRes(out); setBusy(false);
   }

@@ -70,6 +70,7 @@ export async function POST(req: Request) {
       prefix: app.prefix, first_name: app.first_name, last_name: app.last_name,
       status: app.status, fix_note: app.fix_note, exam_no: app.exam_no,
       father_status: app.father?.status ?? "alive", mother_status: app.mother?.status ?? "alive",
+      guardian_is: app.guardian?.is ?? "father", talent_type: app.talent_type,
     },
     docs: docs ?? [],
     note: round?.note ?? null,
