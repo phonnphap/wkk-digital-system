@@ -17,10 +17,16 @@ export default function SummaryPage() {
         supabase.from("sv_sessions").select("*,teacher:users!teacher_id(first_name,last_name)").neq("status", "cancelled").order("supervise_date"),
         supabase.from("sv_scores").select("*"),
         supabase.from("departments").select("*"),
+        supabase.rpc("sv_me"),
+        supabase.from("users").select("id,role"),
+        supabase.from("sv_evaluators").select("*"),
       ]);
       const bad = res.find(r => r.error);
       if (bad) return setError(bad.error.message);
-      const [sessions, scores, deps] = res.map(r => r.data);
+      const [all, scores, deps, me, users, evs] = res.map(r => r.data);
+      const admin = ["admin", "director", "deputy_director"].includes(users.find((u: any) => u.id === me)?.role);
+      const sessions = all.filter((s: any) => admin || s.teacher_id === me
+        || evs.some((v: any) => v.user_id === me && v.kind === "head" && v.department_id === s.department_id));
       setRows(sessions.map((s: any) => {
         const mine = scores.filter((c: any) => c.session_id === s.id);
         // แต่ละด้าน: หาระดับของผู้นิเทศแต่ละคน แล้วเฉลี่ย (ปัดลง)
@@ -38,7 +44,7 @@ export default function SummaryPage() {
   if (error) return <p className="p-4">{error}</p>;
   if (!rows) return <p className="p-4">กำลังโหลด...</p>;
   const scored = rows.filter(r => r.percent !== null);
-  const groups = [["ทั้งโรงเรียน", rows] as const, ...[...new Set(rows.map(r => r.dep))].map(d => [d, rows.filter(r => r.dep === d)] as const)];
+  const groups = [["รวมที่คุณดูได้", rows] as const, ...[...new Set(rows.map(r => r.dep))].map(d => [d, rows.filter(r => r.dep === d)] as const)];
   const level = (l: number | null) => (l === null ? "—" : LEVELS[l]);
 
   return (

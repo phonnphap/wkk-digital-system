@@ -20,6 +20,9 @@ export default function SupervisionPage() {
   const [evals, setEvals] = useState<string[]>([]);
   const [teacher, setTeacher] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
+  const [pending, setPending] = useState<{ s: any; files: File[]; urls: string[] } | null>(null);
+  const [talk, setTalk] = useState<string | null>(null);
+  const [text, setText] = useState("");
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -34,12 +37,14 @@ export default function SupervisionPage() {
       supabase.from("sv_sessions").select("*").neq("status", "cancelled").order("supervise_date"),
       supabase.from("sv_session_evaluators").select("*"),
       supabase.from("academic_years").select("*").eq("is_current", true).limit(1),
+      supabase.from("sv_settings").select("*"),
+      supabase.from("sv_plan_comments").select("*").order("id"),
     ]);
-    const names = ["users", "departments", "time_slots", "sv_evaluators", "sv_sessions", "sv_session_evaluators", "academic_years"];
+    const names = ["users", "departments", "time_slots", "sv_evaluators", "sv_sessions", "sv_session_evaluators", "academic_years", "sv_settings", "sv_plan_comments"];
     const bad = res.findIndex(r => r.error);
     if (bad >= 0) return setLoadError(`ตาราง ${names[bad]}: ${res[bad].error.message}`);
-    const [users, deps, slots, evs, sessions, links, years] = res.map(r => r.data);
-    setD({ users, deps, slots, evs, sessions, links, year: years[0], me: users.find((u: any) => u.auth_id === auth.user?.id)
+    const [users, deps, slots, evs, sessions, links, years, settings, comments] = res.map(r => r.data);
+    setD({ users, deps, slots, evs, sessions, links, year: years[0], comments, max: settings[0]?.max_per_day ?? 3, me: users.find((u: any) => u.auth_id === auth.user?.id)
       ?? users.find((u: any) => u.email?.toLowerCase() === auth.user?.email?.toLowerCase()) });
   }, []);
   useEffect(() => { load(); }, [load]);
@@ -55,7 +60,7 @@ export default function SupervisionPage() {
     setBusy(true);
     const { error } = await supabase.rpc("sv_save", { p_sid: editId, p_teacher: teacher || d.me.id, d: date, s: slot || null, evals, p_room: room, p_method: method });
     setBusy(false);
-    if (error) return alert(error.message);
+    if (error) return alert(error.message.includes("เต็ม") ? "⚠️ " + error.message + " กรุณาเลือกวันอื่น" : error.message);
     reset(); load();
   }
   function edit(s: any) {
@@ -70,7 +75,7 @@ export default function SupervisionPage() {
     if (error) alert(error.message); else load();
   }
 
-  async function upload(s: any, kind: "plan" | "photo", files: FileList | null) {
+  async function upload(s: any, kind: "plan" | "photo", files: FileList | File[] | null) {
     if (!files?.length) return;
     setBusy(true);
     try {
@@ -97,11 +102,38 @@ export default function SupervisionPage() {
   const rows = d.sessions.filter((s: any) => !filter || s.department_id === filter);
   const target = user(teacher || d.me.id);
   const myEvals = d.evs.filter((v: any) => v.department_id === target?.department_id && v.user_id !== target?.id);
+  // คนที่ลงเกินโควตาของหมวดในวันเดียวกัน (ลงทีหลัง = ต้องเลื่อน)
+  const over = d.sessions.filter((s: any) => d.sessions.filter((x: any) => x.department_id === s.department_id
+    && x.supervise_date === s.supervise_date && x.seq < s.seq).length >= d.max);
+  const isHead = d.evs.some((v: any) => v.user_id === d.me.id && v.kind === "head");
+  const alerts = over.filter((s: any) => isAdmin || s.teacher_id === d.me.id || (isHead && s.department_id === d.me.department_id));
+  const today = new Date().toLocaleDateString("sv-SE");
+  const toWatch = d.sessions.filter((s: any) => s.supervise_date >= today && d.links.some((l: any) => l.session_id === s.id && l.user_id === d.me.id));
+  const fileUrl = (id: string) => `/api/onedrive-file?account=${ACCOUNT}&itemId=${id}`;
+  const closePreview = () => { pending?.urls.forEach(u => URL.revokeObjectURL(u)); setPending(null); };
+  const notes = (id: string) => d.comments.filter((c: any) => c.session_id === id);
+  // แผนของฉันที่มีความเห็นใหม่หลังส่งไฟล์ล่าสุด
+  const toFix = d.sessions.filter((s: any) => s.teacher_id === d.me.id && s.supervise_date >= today
+    && notes(s.id).some((c: any) => c.user_id !== d.me.id && new Date(c.created_at) > new Date(s.plan_uploaded_at ?? 0)));
+  async function send() {
+    const { error } = await supabase.from("sv_plan_comments").insert({ session_id: talk, user_id: d.me.id, body: text.trim() });
+    if (error) return alert(error.message);
+    setText(""); load();
+  }
+  async function removePhoto(sid: string, item: string) {
+    if (!confirm("ลบรูปนี้?")) return;
+    const { error } = await supabase.rpc("sv_attach", { sid, kind: "remove_photo", item });
+    if (error) alert(error.message); else load();
+  }
   const fileInput = (s: any, kind: "plan" | "photo") => (
     <label className="cursor-pointer rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100">
-      {kind === "plan" ? "ส่งแผน" : "+ รูป"}
+      {kind === "plan" ? (s.plan_item_id ? "เปลี่ยนไฟล์แผน" : "ส่งแผน") : "+ รูป"}
       <input type="file" className="hidden" disabled={busy} multiple={kind === "photo"} accept={kind === "plan" ? ".pdf,.doc,.docx" : "image/*"}
-        onChange={e => upload(s, kind, e.target.files)} />
+        onChange={e => {
+          const files = Array.from(e.target.files ?? []); e.target.value = "";
+          if (kind === "plan") upload(s, kind, files);
+          else if (files.length) setPending({ s, files, urls: files.map(f => URL.createObjectURL(f)) });
+        }} />
     </label>
   );
 
@@ -116,8 +148,55 @@ export default function SupervisionPage() {
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/evaluate">แบบประเมิน</a>
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/summary">สรุปคะแนน</a>
           {isAdmin && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/settings">ตั้งค่าผู้นิเทศ</a>}
+          {isAdmin && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/import">นำเข้าจากชีต</a>}
         </nav>
       </header>
+
+      {alerts.length > 0 && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <b>⚠️ ต้องเลื่อนวันนิเทศ (หมวดเต็ม {d.max} คน/วัน)</b>
+          {alerts.map((s: any) => <p key={s.id}>{name(user(s.teacher_id))} · {thDate(s.supervise_date)}{(isAdmin || s.teacher_id === d.me.id) && <button className="ml-2 underline" onClick={() => edit(s)}>เปลี่ยนวัน</button>}</p>)}
+        </div>
+      )}
+      {toWatch.length > 0 && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800">
+          <b>🔔 คุณเป็นผู้นิเทศ {toWatch.length} รายการ</b>
+          {toWatch.map((s: any) => <p key={s.id}>{thDate(s.supervise_date)} · {name(user(s.teacher_id))} · {s.plan_item_id
+            ? <a className="font-bold underline" target="_blank" href={fileUrl(s.plan_item_id)}>เปิดแผนการสอน</a> : "ยังไม่ส่งแผน"}</p>)}
+        </div>
+      )}
+      {toFix.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+          <b>📝 ผู้นิเทศให้ความเห็นแผนของคุณ</b>
+          {toFix.map((s: any) => <button key={s.id} className="block underline" onClick={() => setTalk(s.id)}>{thDate(s.supervise_date)} · เปิดอ่าน</button>)}
+        </div>
+      )}
+      {talk && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="max-h-full w-full max-w-lg space-y-3 overflow-auto rounded-2xl bg-white p-4 text-sm">
+            <b>ความเห็นต่อแผนการสอน</b>
+            {!notes(talk).length && <p className="text-slate-400">ยังไม่มีความเห็น</p>}
+            {notes(talk).map((c: any) => <div key={c.id} className="rounded-xl bg-slate-50 p-2"><b>{name(user(c.user_id))}</b><p className="whitespace-pre-wrap">{c.body}</p></div>)}
+            <textarea className={box} rows={3} value={text} onChange={e => setText(e.target.value)} placeholder="พิมพ์ความเห็น" />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setTalk(null)}>ปิด</button>
+              <button disabled={!text.trim()} onClick={send} className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-40">ส่ง</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {pending && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="max-h-full w-full max-w-lg space-y-3 overflow-auto rounded-2xl bg-white p-4">
+            <b>ตัวอย่างภาพก่อนอัปโหลด</b>
+            <div className="grid grid-cols-2 gap-2">{pending.urls.map(u => <img key={u} src={u} alt="" className="h-40 w-full rounded-lg object-cover" />)}</div>
+            <div className="flex justify-end gap-2">
+              <button onClick={closePreview}>ยกเลิก</button>
+              <button disabled={busy} className="rounded-lg bg-blue-600 px-4 py-2 text-white" onClick={async () => { await upload(pending.s, "photo", pending.files); closePreview(); }}>{busy ? "กำลังอัปโหลด..." : "อัปโหลด"}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-3 gap-3">
         {[["รายการนิเทศ", rows.length], ["ส่งแผนแล้ว", rows.filter((s: any) => s.plan_item_id).length], ["ยังไม่ส่งแผน", rows.filter((s: any) => !s.plan_item_id).length]].map(([t, n]) => (
@@ -145,7 +224,7 @@ export default function SupervisionPage() {
                 const mine = s.teacher_id === d.me.id;
                 return (
                   <tr key={s.id} className={`border-t border-slate-100 align-top ${mine ? "bg-blue-50/60" : ""}`}>
-                    <td className="px-4 py-3 whitespace-nowrap"><b>{thDate(s.supervise_date)}</b><p className="text-xs text-slate-500">{s.time_slot_id ? slotName(s.time_slot_id) : s.time_text || "ยังไม่เลือกคาบ"}</p>
+                    <td className="px-4 py-3 whitespace-nowrap"><b>{thDate(s.supervise_date)}</b>{over.includes(s) && <span className="ml-1 text-xs font-bold text-red-600">ต้องเลื่อน</span>}<p className="text-xs text-slate-500">{s.time_slot_id ? slotName(s.time_slot_id) : s.time_text || "ยังไม่เลือกคาบ"}</p>
                       {(isAdmin || mine) && <button className="mr-2 text-xs text-blue-600 underline" onClick={() => edit(s)}>แก้ไข</button>}
                       {isAdmin && <button className="text-xs text-red-600 underline" onClick={() => cancel(s.id)}>ยกเลิก</button>}</td>
                     <td className="px-4 py-3"><b>{name(user(s.teacher_id))}</b><p className="text-xs text-slate-500">{depName(s.department_id)}</p></td>
@@ -156,8 +235,12 @@ export default function SupervisionPage() {
                         ? <a className="block font-bold text-emerald-600 underline" target="_blank" href={`/api/onedrive-file?account=${ACCOUNT}&itemId=${s.plan_item_id}`}>ดูแผน</a>
                         : <span className="block text-xs font-bold text-amber-600">ยังไม่ส่ง</span>}
                       {mine && fileInput(s, "plan")}
+                      <button className="block text-xs text-blue-600 underline" onClick={() => { setTalk(s.id); setText(""); }}>ความเห็น ({notes(s.id).length})</button>
                     </td>
-                    <td className="px-4 py-3 space-y-1"><p>{s.photos.length} รูป</p>{(mine || ids.includes(d.me.id)) && fileInput(s, "photo")}</td>
+                    <td className="px-4 py-3 space-y-1"><div className="flex max-w-40 flex-wrap gap-1">{s.photos.map((id: string) => <span key={id} className="relative">
+                      <a href={fileUrl(id)} target="_blank"><img src={fileUrl(id)} alt="" loading="lazy" className="h-12 w-12 rounded object-cover" /></a>
+                      {(mine || ids.includes(d.me.id)) && <button aria-label="ลบรูป" className="absolute -right-1 -top-1 h-4 w-4 rounded-full bg-red-600 text-[10px] leading-none text-white" onClick={() => removePhoto(s.id, id)}>✕</button>}
+                    </span>)}</div>{(mine || ids.includes(d.me.id)) && fileInput(s, "photo")}</td>
                   </tr>
                 );
               })}

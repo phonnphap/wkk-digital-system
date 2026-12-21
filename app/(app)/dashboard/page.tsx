@@ -557,6 +557,22 @@ if (isGradeHead && opts.gradeLevel) {
   }
 }
 
+
+if (opts.profileId) {
+  const { data: svRows } = await (supabase.from("sv_session_evaluators") as any)
+    .select("sv_sessions(id,supervise_date,status,plan_item_id)").eq("user_id", opts.profileId);
+  const today = new Date().toLocaleDateString("sv-SE");
+  (svRows || []).map((r: any) => r.sv_sessions)
+    .filter((s: any) => s?.status === "booked" && s.supervise_date >= today)
+    .forEach((s: any) => items.push({
+      id: `sv-${s.id}-${s.supervise_date}-${s.plan_item_id ? 1 : 0}`, source: "schedule_conflict",
+      title: "👀 คุณเป็นผู้นิเทศ",
+      detail: `วันที่ ${toThaiDateShort(s.supervise_date)} · ${s.plan_item_id ? "มีแผนให้ดูแล้ว" : "ยังไม่ส่งแผน"}`,
+      date: s.supervise_date, path: "/supervision", urgent: true,
+    }));
+}
+
+
       // ── กรองรายการที่ผู้ใช้ "ดูแล้ว/กดแล้ว" ทิ้งไป (เก็บสถานะไว้ใน localStorage) ──
       const dismissed = loadDismissedNotifIds(opts.profileId);
       const visibleItems = items.filter(it => !dismissed.has(it.id));
