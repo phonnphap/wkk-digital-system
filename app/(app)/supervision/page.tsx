@@ -18,6 +18,8 @@ export default function SupervisionPage() {
   const [room, setRoom] = useState("");
   const [method, setMethod] = useState("5E");
   const [evals, setEvals] = useState<string[]>([]);
+  const [teacher, setTeacher] = useState("");
+  const [editId, setEditId] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -48,12 +50,24 @@ export default function SupervisionPage() {
   const user = (id: string) => d.users.find((u: any) => u.id === id);
   const slotName = (id: string) => { const s = d.slots.find((x: any) => x.id === id); return s?.name ?? s?.start_time ?? "—"; };
 
+  function reset() { setEditId(null); setTeacher(""); setDate(""); setSlot(""); setRoom(""); setEvals([]); }
   async function book() {
     setBusy(true);
-    const { error } = await supabase.rpc("sv_book", { d: date, s: slot, evals, p_room: room, p_method: method });
+    const { error } = await supabase.rpc("sv_save", { p_sid: editId, p_teacher: teacher || d.me.id, d: date, s: slot || null, evals, p_room: room, p_method: method });
     setBusy(false);
     if (error) return alert(error.message);
-    setEvals([]); load();
+    reset(); load();
+  }
+  function edit(s: any) {
+    setEditId(s.id); setTeacher(s.teacher_id); setDate(s.supervise_date); setSlot(s.time_slot_id ?? "");
+    setRoom(s.room ?? ""); setMethod(s.method ?? "5E");
+    setEvals(d.links.filter((l: any) => l.session_id === s.id).map((l: any) => l.user_id));
+    document.getElementById("sv-form")?.scrollIntoView({ behavior: "smooth" });
+  }
+  async function cancel(id: string) {
+    if (!confirm("ยกเลิกรายการนิเทศนี้?")) return;
+    const { error } = await supabase.rpc("sv_cancel", { p_sid: id });
+    if (error) alert(error.message); else load();
   }
 
   async function upload(s: any, kind: "plan" | "photo", files: FileList | null) {
@@ -81,7 +95,8 @@ export default function SupervisionPage() {
   const isAdmin = ["admin", "director", "deputy_director"].includes(d.me.role);
   const depName = (id: string) => { const x = d.deps.find((v: any) => v.id === id); return x?.name ?? x?.name_th ?? "—"; };
   const rows = d.sessions.filter((s: any) => !filter || s.department_id === filter);
-  const myEvals = d.evs.filter((v: any) => v.department_id === d.me.department_id && v.user_id !== d.me.id);
+  const target = user(teacher || d.me.id);
+  const myEvals = d.evs.filter((v: any) => v.department_id === target?.department_id && v.user_id !== target?.id);
   const fileInput = (s: any, kind: "plan" | "photo") => (
     <label className="cursor-pointer rounded-lg border border-slate-200 px-2 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100">
       {kind === "plan" ? "ส่งแผน" : "+ รูป"}
@@ -100,6 +115,7 @@ export default function SupervisionPage() {
         <nav className="flex gap-2 text-sm font-bold">
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/evaluate">แบบประเมิน</a>
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/summary">สรุปคะแนน</a>
+          {isAdmin && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/settings">ตั้งค่าผู้นิเทศ</a>}
         </nav>
       </header>
 
@@ -129,7 +145,9 @@ export default function SupervisionPage() {
                 const mine = s.teacher_id === d.me.id;
                 return (
                   <tr key={s.id} className={`border-t border-slate-100 align-top ${mine ? "bg-blue-50/60" : ""}`}>
-                    <td className="px-4 py-3 whitespace-nowrap"><b>{thDate(s.supervise_date)}</b><p className="text-xs text-slate-500">{slotName(s.time_slot_id)}</p></td>
+                    <td className="px-4 py-3 whitespace-nowrap"><b>{thDate(s.supervise_date)}</b><p className="text-xs text-slate-500">{s.time_slot_id ? slotName(s.time_slot_id) : s.time_text || "ยังไม่เลือกคาบ"}</p>
+                      {(isAdmin || mine) && <button className="mr-2 text-xs text-blue-600 underline" onClick={() => edit(s)}>แก้ไข</button>}
+                      {isAdmin && <button className="text-xs text-red-600 underline" onClick={() => cancel(s.id)}>ยกเลิก</button>}</td>
                     <td className="px-4 py-3"><b>{name(user(s.teacher_id))}</b><p className="text-xs text-slate-500">{depName(s.department_id)}</p></td>
                     <td className="px-4 py-3">{s.room || "—"}<p className="text-xs text-indigo-600">{s.method}</p></td>
                     <td className="px-4 py-3">{ids.map((i: string) => <p key={i}>{name(user(i))}</p>)}</td>
@@ -148,12 +166,16 @@ export default function SupervisionPage() {
         </div>
       </section>
 
-      {d.me.department_id && (
-        <section className={card + " grid gap-3 p-5 sm:grid-cols-2"}>
-          <h2 className="font-black text-slate-800 sm:col-span-2">จองเวลานิเทศของฉัน</h2>
+      {(isAdmin || d.me.department_id) && (
+        <section id="sv-form" className={card + " grid gap-3 p-5 sm:grid-cols-2"}>
+          <h2 className="font-black text-slate-800 sm:col-span-2">{editId ? "แก้ไขรายการนิเทศ" : "เพิ่มรายการนิเทศ"}</h2>
+          {isAdmin && <select className={box + " sm:col-span-2"} disabled={!!editId} value={teacher} onChange={e => { setTeacher(e.target.value); setEvals([]); }}>
+            <option value="">เลือกครูผู้รับการนิเทศ</option>
+            {d.users.filter((u: any) => u.department_id).map((u: any) => <option key={u.id} value={u.id}>{name(u)} · {depName(u.department_id)}</option>)}
+          </select>}
           <input type="date" className={box} value={date} onChange={e => setDate(e.target.value)} />
           <select className={box} value={slot} onChange={e => setSlot(e.target.value)}>
-            <option value="">เลือกคาบ</option>
+            <option value="">ยังไม่เลือกคาบ (จองวันไว้ก่อน)</option>
             {d.slots.map((s: any) => <option key={s.id} value={s.id}>{slotName(s.id)}</option>)}
           </select>
           <input className={box} placeholder="ห้อง" value={room} onChange={e => setRoom(e.target.value)} />
@@ -169,8 +191,9 @@ export default function SupervisionPage() {
               </label>
             ))}
           </div>
-          <button disabled={busy || !date || !slot || !evals.length} onClick={book}
-            className="rounded-xl bg-blue-600 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-40 sm:col-span-2">จองเวลานิเทศ</button>
+          <button disabled={busy || !date || (isAdmin && !teacher)} onClick={book}
+            className="rounded-xl bg-blue-600 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-40 sm:col-span-2">{editId ? "บันทึกการแก้ไข" : "บันทึก"}</button>
+          {editId && <button onClick={reset} className="text-slate-500 sm:col-span-2">เลิกแก้ไข</button>}
         </section>
       )}
     </main>
