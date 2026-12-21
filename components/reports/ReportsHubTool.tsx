@@ -35,7 +35,8 @@ const REPORT_CARDS: { key: ReportKey; label: string; icon: string; desc: string 
 
 export default function ReportsHubTool({
   sectionId, subjectId, academicYearId, subjectTitle, subjectCode, classroomLabel, students, currentUserId, readOnly,formativeMaxScore,
-  midtermMaxScore, gradeRoundingMode, finalMaxScore, subjectTeacherName, showSpecialScores = true, 
+    midtermMaxScore, gradeRoundingMode, finalMaxScore, subjectTeacherName, showSpecialScores = true,
+    gradingMode = "numeric", passThresholdPercent = 50,
 }: {
   sectionId: string;
   subjectId: string;
@@ -52,6 +53,8 @@ export default function ReportsHubTool({
   gradeRoundingMode?: "round_up" | "truncate";
   subjectTeacherName?: string;
   showSpecialScores?: boolean;
+  gradingMode?: "numeric" | "pass_fail";
+  passThresholdPercent?: number;
 }) {
   const [active, setActive] = useState<ReportKey | null>(null);
 
@@ -68,6 +71,9 @@ export default function ReportsHubTool({
   finalMaxScore={finalMaxScore}
   gradeRoundingMode={gradeRoundingMode}
   showSpecialScores={showSpecialScores}
+  subjectCode={subjectCode}
+  gradingMode={gradingMode}
+  passThresholdPercent={passThresholdPercent}
       />
     );
   }
@@ -81,9 +87,12 @@ export default function ReportsHubTool({
         students={students} currentUserId={currentUserId} readOnly={readOnly}
         onBack={() => setActive(null)}
         midtermMaxScore={midtermMaxScore}
-  finalMaxScore={finalMaxScore}
-  gradeRoundingMode={gradeRoundingMode}
-  showSpecialScores={showSpecialScores}
+      finalMaxScore={finalMaxScore}
+      gradeRoundingMode={gradeRoundingMode}
+      showSpecialScores={showSpecialScores}
+      subjectCode={subjectCode}
+      gradingMode={gradingMode}
+      passThresholdPercent={passThresholdPercent}
       />
     );
   }

@@ -3282,6 +3282,8 @@ if (validTargets.length === 0) { setScoreTargets(null); return; }
     gradeRoundingMode={(subject as any).grade_rounding_mode === "round_up" ? "round_up" : "truncate"}
     showSpecialScores={section.show_special_scores ?? true}
     subjectTeacherName={subjectTeacherName}
+    gradingMode={subject.grading_mode}
+    passThresholdPercent={subject.pass_threshold_percent}
   />
 )}
         {bannerMenu === "attendanceInfo" && section && (

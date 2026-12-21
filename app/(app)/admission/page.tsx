@@ -426,7 +426,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
             {Object.entries(PARENT_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         {st !== "unknown" && T(`${role}_name`, `ชื่อ-สกุล${label} (ระบุคำนำหน้า)`, { req: true, span: st === "alive" ? "" : "sm:col-span-2", st: e ? "bad" : f[`${role}_name`] ? "ok" : undefined, hint: e ? <Hint kind="bad" t={e} /> : undefined })}
         {st === "alive" && T(`${role}_occ`, `อาชีพ${label}`)}
-        {st === "alive" && T(`${role}_phone`, `โทร${label}`, { attrs: { maxLength: 10, inputMode: "tel" } })}
+        {st === "alive" && T(`${role}_phone`, `เบอร์โทรศัพท์${label}`, { attrs: { maxLength: 10, inputMode: "tel" } })}
         {st === "dead" && <p className="sm:col-span-3 text-xs font-bold text-orange-600">ต้องแนบสำเนามรณบัตรของ{label}ในขั้นตอนอัปโหลดเอกสาร</p>}
         {st === "lost" && <p className="sm:col-span-3 text-xs font-bold text-orange-600">ต้องแนบทะเบียนราษฎร์/ทะเบียนบ้านที่แสดงว่า{label}ติดต่อไม่ได้-ทอดทิ้ง ในขั้นตอนอัปโหลดเอกสาร</p>}
       </div>
@@ -439,7 +439,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
       ["village_no", "หมู่ที่ (ไม่มีใส่ -)"], ["district", "ตำบล"], ["amphoe", "อำเภอ"], ["province", "จังหวัด"], ["zipcode", "รหัสไปรษณีย์"]];
     if (f.father_status !== "unknown") need.push(["father_name", "ชื่อบิดา"]);
     if (f.mother_status !== "unknown") need.push(["mother_name", "ชื่อมารดา"]);
-    if (gIs === "other") need.push(["guardian_name", "ชื่อผู้ปกครอง"], ["guardian_phone", "เบอร์ผู้ปกครอง"], ["guardian_rel", "ความเกี่ยวข้องกับนักเรียน"]);
+    if (gIs === "other") need.push(["guardian_name", "ชื่อผู้ปกครอง"], ["guardian_phone", "เบอร์โทรผู้ปกครอง"], ["guardian_rel", "ความเกี่ยวข้องกับนักเรียน"]);
     else need.push([`${gIs}_phone`, gIs === "father" ? "เบอร์โทรบิดา (บิดาเป็นผู้ปกครอง)" : "เบอร์โทรมารดา (มารดาเป็นผู้ปกครอง)"]);
     if (program === "talent") need.push(["talent_type", "ประเภทความสามารถพิเศษ"]);
     if (isMepM1) need.push(["marital", "สถานะของบิดามารดา/ผู้ปกครอง"]);
@@ -522,7 +522,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
             {ageInfo && <Hint kind="ok" t={`✅ ${ageInfo}`} />}</label>
           <label className="block text-sm font-bold text-slate-600">เพศ<b className="text-red-500"> *</b>
             <select className={`${inp} ${bc(pre.error ? "bad" : undefined)}`} value={f.sex ?? ""} onChange={(e) => set("sex", e.target.value)}><option value="">เลือก...</option><option>ชาย</option><option>หญิง</option></select></label>
-          {T("student_phone", "โทรศัพท์นักเรียน", { req: true, attrs: { maxLength: 10, inputMode: "tel", placeholder: "0xxxxxxxxx" } })}
+          {T("student_phone", "เบอร์โทรนักเรียน", { req: true, attrs: { maxLength: 10, inputMode: "tel", placeholder: "0xxxxxxxxx" } })}
           {T("race", "เชื้อชาติ")}{T("nationality", "สัญชาติ")}{T("religion", "ศาสนา")}
         </div>
 
@@ -585,7 +585,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
               : <div className="grid sm:grid-cols-3 gap-3">
                 {T("guardian_name", "ชื่อ-สกุลผู้ปกครอง (ระบุคำนำหน้า)", { req: true, st: ge ? "bad" : f.guardian_name ? "ok" : undefined, hint: ge ? <Hint kind="bad" t={ge} /> : <Hint kind="info" t="เช่น นายสมชาย ใจดี / นางสมหญิง ใจดี / ร.ต.อ.สมศักดิ์ ใจดี" /> })}
                 {T("guardian_occ", "อาชีพผู้ปกครอง")}
-                {T("guardian_phone", "โทรผู้ปกครอง", { req: true, attrs: { maxLength: 10, inputMode: "tel" } })}
+                {T("guardian_phone", "เบอร์โทรผู้ปกครอง", { req: true, attrs: { maxLength: 10, inputMode: "tel" } })}
                 {T("guardian_rel", "ความเกี่ยวข้องกับนักเรียน (โปรดระบุ)", { req: true })}
                 <p className="sm:col-span-3 text-xs font-bold text-orange-600">ต้องแนบสำเนาทะเบียนบ้านและบัตรประชาชนของผู้ปกครองในขั้นตอนอัปโหลดเอกสาร</p>
               </div>}

@@ -52,13 +52,27 @@ function levelFromGrade(grade: string | undefined): number | null {
   if (g >= 1) return 1;
   return 0;
 }
+function levelFromAttendance(rate: number | null | undefined, passThreshold: number): number | null {
+  if (rate === null || rate === undefined) return null;
+  if (rate < passThreshold) return 0;
+  if (rate >= 90) return 3;
+  if (rate >= 80) return 2;
+  return 1;
+}
+
+function detectPassFail(gradingMode?: string, subjectCode?: string): boolean {
+  if (gradingMode === "pass_fail") return true;
+  const code = (subjectCode ?? "").trim();
+  return code.startsWith("ก") || code.includes("มทร");
+}
 
 export default function ScoreSheetAssessmentTool({
   sectionId, assessmentType, title, classroomLabel, subjectTitle, items, maxPerItem,
   students, currentUserId, readOnly, onBack,
   midtermMaxScore = 0,
   finalMaxScore = 30,
-  gradeRoundingMode = "truncate",showSpecialScores = true,
+  gradeRoundingMode = "truncate", showSpecialScores = true,
+  subjectCode, gradingMode = "numeric", passThresholdPercent = 50,
 }: {
   sectionId: string;
   assessmentType: AssessmentType;
@@ -74,13 +88,18 @@ export default function ScoreSheetAssessmentTool({
 midtermMaxScore?: number;
   finalMaxScore?: number;
   gradeRoundingMode?: "round_up" | "truncate";
-  showSpecialScores?: boolean;
+    showSpecialScores?: boolean;
+  subjectCode?: string;
+  gradingMode?: "numeric" | "pass_fail";
+  passThresholdPercent?: number;
 }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [scores, setScores] = useState<ScoreMap>({});
     const [prefixMap, setPrefixMap] = useState<Record<string, string>>({});
   const [gradeMap, setGradeMap] = useState<Record<string, string>>({});
+    const [attendanceRateMap, setAttendanceRateMap] = useState<Record<string, number | null>>({});
+  const isPassFail = detectPassFail(gradingMode, subjectCode);
   const maxTotal = items.length * maxPerItem;
   // ปุ่มลัด: maxPerItem ... 1 (เช่น 3 2 1)
   const quickValues = useMemo(
@@ -125,7 +144,30 @@ midtermMaxScore?: number;
         console.warn("โหลดคำนำหน้าไม่สำเร็จ:", e);
       }
 
-      // --- เกรดปัจจุบันของนักเรียน (จาก endpoint เดียวกับ วผ.7) ---
+            // --- วิชาผ่าน/ไม่ผ่าน: ใช้อัตราเข้าเรียนแทนเกรด ---
+      if (isPassFail) {
+        try {
+          const res = await fetch(`/api/subject-attendance/summary?subject_section_id=${sectionId}`);
+          const json = await res.json();
+          if (res.ok) {
+            const total = (json.dates ?? []).length;
+            const present: Record<string, number> = {};
+            (json.records ?? []).forEach((r: any) => {
+              if (["present", "late", "excused"].includes(r.status)) {
+                present[r.student_id] = (present[r.student_id] ?? 0) + 1;
+              }
+            });
+            const rm: Record<string, number | null> = {};
+            students.forEach(s => {
+              rm[s.id] = total > 0 ? ((present[s.id] ?? 0) / total) * 100 : null;
+            });
+            setAttendanceRateMap(rm);
+          }
+        } catch (e) {
+          console.warn("โหลดการเข้าเรียนไม่สำเร็จ:", e);
+        }
+        return;
+      }
       try {
         const res = await fetch(`/api/subject-grades/summary?subject_section_id=${sectionId}`);
         const json = await res.json();
@@ -178,7 +220,7 @@ setGradeMap(gm);
         console.warn("โหลดเกรดไม่สำเร็จ:", e);
       }
     })();
-    }, [sectionId, students, midtermMaxScore, finalMaxScore, gradeRoundingMode, showSpecialScores]);
+        }, [sectionId, students, midtermMaxScore, finalMaxScore, gradeRoundingMode, showSpecialScores, isPassFail]);
 
   function setScore(studentId: string, itemKey: string, value: number) {
     if (readOnly) return;
@@ -242,6 +284,12 @@ setGradeMap(gm);
     }
   }
 
+    function autoLevelOf(studentId: string): number | null {
+    return isPassFail
+      ? levelFromAttendance(attendanceRateMap[studentId], passThresholdPercent)
+      : levelFromGrade(gradeMap[studentId]);
+  }
+
   // ★ คำนวณจากเกรดอัตโนมัติ
 async function autoFromGrade(onlyEmpty: boolean) {
   if (readOnly) return;
@@ -256,7 +304,7 @@ async function autoFromGrade(onlyEmpty: boolean) {
   students.forEach(s => {
     const hasData = Object.keys(scores[s.id] ?? {}).length > 0;
     if (onlyEmpty && hasData) return;
-    const level = levelFromGrade(gradeMap[s.id]);
+    const level = autoLevelOf(s.id);
     if (level === null) return;                       // ยังไม่มีเกรด -> ข้าม
     const v = Math.min(maxPerItem, level);
     const row: Record<string, number> = {};
@@ -352,7 +400,7 @@ async function autoFromGrade(onlyEmpty: boolean) {
   <span className="font-black text-indigo-700 text-base">🤖 ประเมินจากเกรดอัตโนมัติ:</span>
   <button
     onClick={() => autoFromGrade(true)}
-    disabled={saving}
+    disabled={saving || (isPassFail ? Object.keys(attendanceRateMap).length === 0 : Object.keys(gradeMap).length === 0)}
     className="px-3 py-2 rounded-xl bg-indigo-500 hover:bg-indigo-600 disabled:opacity-50 text-white font-black text-m"
   >
     เฉพาะคนที่ยังไม่มีคะแนน
@@ -365,8 +413,10 @@ async function autoFromGrade(onlyEmpty: boolean) {
     ทับทุกคน
   </button>
   <span className="text-slate-400 font-bold text-m">
-    เกรด 3.5–4 = 3 · 2.5–3 = 2 · 1–2 = 1 · 0/ร/มส = 0
-  </span>
+  {isPassFail
+    ? `วิชาผ่าน/ไม่ผ่าน ใช้อัตราเข้าเรียน: ต่ำกว่า ${passThresholdPercent}% = 0 · ตั้งแต่ 90% = 3 · ตั้งแต่ 80% = 2 · นอกนั้น = 1`
+    : "เกรด 3.5–4 = 3 · 2.5–3 = 2 · 1–2 = 1 · 0/ร/มส = 0"}
+</span>
 </div>
         </div>
       )}
@@ -414,16 +464,29 @@ async function autoFromGrade(onlyEmpty: boolean) {
     <span className="font-bold text-slate-700">
       {prefixMap[r.student.id] ?? r.student.prefix ?? ""}{r.student.first_name} {r.student.last_name}
     </span>
-    <span
-      title="เกรดปัจจุบันจากตารางคะแนนรวม"
-      className={`inline-block min-w-[2rem] text-center px-2 py-0.5 rounded-lg text-[13px] font-black ${
-        ["0", "ร", "มส", "-"].includes(gradeMap[r.student.id] ?? "-")
-          ? "bg-red-50 text-red-600"
-          : "bg-amber-50 text-amber-700"
-      }`}
-    >
-      เกรด {gradeMap[r.student.id] ?? "-"}
-    </span>
+    {isPassFail ? (
+  <span
+    title="อัตราเข้าเรียนของวิชานี้"
+    className={`inline-block min-w-[2rem] text-center px-2 py-0.5 rounded-lg text-[13px] font-black ${
+      attendanceRateMap[r.student.id] == null || attendanceRateMap[r.student.id]! < passThresholdPercent
+        ? "bg-red-50 text-red-600"
+        : "bg-amber-50 text-amber-700"
+    }`}
+  >
+    เข้าเรียน {attendanceRateMap[r.student.id] == null ? "-" : attendanceRateMap[r.student.id]!.toFixed(0) + "%"}
+  </span>
+) : (
+  <span
+    title="เกรดปัจจุบันจากตารางคะแนนรวม"
+    className={`inline-block min-w-[2rem] text-center px-2 py-0.5 rounded-lg text-[13px] font-black ${
+      ["0", "ร", "มส", "-"].includes(gradeMap[r.student.id] ?? "-")
+        ? "bg-red-50 text-red-600"
+        : "bg-amber-50 text-amber-700"
+    }`}
+  >
+    เกรด {gradeMap[r.student.id] ?? "-"}
+  </span>
+)}
   </div>
 </td>
                   {items.map(it => (
