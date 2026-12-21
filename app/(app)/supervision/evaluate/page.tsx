@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { FORMS, LEVELS, SCORES, formLevel } from "../forms";
+import DETAILS from "../levels.json";
 
 const supabase: any = createClient();
 
@@ -60,9 +61,10 @@ export default function EvaluatePage() {
         {form.items.map((t, i) => (
           <fieldset key={`${no}-${i}`} className="border rounded-xl p-3 bg-white">
             <p className="font-bold mb-2">{i + 1}. {t}</p>
-            <div className="flex flex-wrap gap-3">
+            <div className="space-y-2">
               {SCORES.map(([v, label]) => (
-                <label key={v}><input type="radio" name={`q${i}`} checked={items[i + 1] === v} onChange={() => setItems({ ...items, [i + 1]: v })} /> {label}{v > 0 && ` (${v})`}</label>
+                <label key={v} className="block rounded-lg border p-2"><input type="radio" name={`q${i}`} checked={items[i + 1] === v} onChange={() => setItems({ ...items, [i + 1]: v })} /> {label}{v > 0 && ` (${v})`}
+                  {v > 0 && <span className="mt-1 block whitespace-pre-line text-xs text-slate-600">{(DETAILS as any)[no][i][4 - v]}</span>}</label>
               ))}
             </div>
           </fieldset>

@@ -23,6 +23,7 @@ export default function SupervisionPage() {
   const [pending, setPending] = useState<{ s: any; files: File[]; urls: string[] } | null>(null);
   const [talk, setTalk] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const [periods, setPeriods] = useState<any[]>([]);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -48,6 +49,13 @@ export default function SupervisionPage() {
       ?? users.find((u: any) => u.email?.toLowerCase() === auth.user?.email?.toLowerCase()) });
   }, []);
   useEffect(() => { load(); }, [load]);
+  const who = teacher || d?.me?.id;
+  useEffect(() => {
+    let stale = false;
+    setPeriods([]);
+    if (who && date) supabase.rpc("sv_day", { t: who, d: date }).then(({ data }: any) => { if (!stale) setPeriods(data ?? []); });
+    return () => { stale = true; };
+  }, [who, date]);
 
   if (loadError) return <p className="p-6 text-red-600">โหลดไม่สำเร็จ — {loadError}</p>;
   if (!d) return <p className="p-6">กำลังโหลด...</p>;
@@ -147,6 +155,7 @@ export default function SupervisionPage() {
         <nav className="flex gap-2 text-sm font-bold">
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/evaluate">แบบประเมิน</a>
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/summary">สรุปคะแนน</a>
+          {(isAdmin || d.evs.some((v: any) => v.user_id === d.me.id && v.kind === "head")) && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/assign">จัดผู้นิเทศ</a>}
           {isAdmin && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/settings">ตั้งค่าผู้นิเทศ</a>}
           {isAdmin && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/import">นำเข้าจากชีต</a>}
         </nav>
@@ -224,7 +233,7 @@ export default function SupervisionPage() {
                 const mine = s.teacher_id === d.me.id;
                 return (
                   <tr key={s.id} className={`border-t border-slate-100 align-top ${mine ? "bg-blue-50/60" : ""}`}>
-                    <td className="px-4 py-3 whitespace-nowrap"><b>{thDate(s.supervise_date)}</b>{over.includes(s) && <span className="ml-1 text-xs font-bold text-red-600">ต้องเลื่อน</span>}<p className="text-xs text-slate-500">{s.time_slot_id ? slotName(s.time_slot_id) : s.time_text || "ยังไม่เลือกคาบ"}</p>
+                    <td className="px-4 py-3 whitespace-nowrap"><b>{thDate(s.supervise_date)}</b>{over.includes(s) && <span className="ml-1 text-xs font-bold text-red-600">ต้องเลื่อน</span>}<p className="text-xs text-slate-500">{s.time_text || (s.time_slot_id ? slotName(s.time_slot_id) : "ยังไม่เลือกคาบ")}</p>
                       {(isAdmin || mine) && <button className="mr-2 text-xs text-blue-600 underline" onClick={() => edit(s)}>แก้ไข</button>}
                       {isAdmin && <button className="text-xs text-red-600 underline" onClick={() => cancel(s.id)}>ยกเลิก</button>}</td>
                     <td className="px-4 py-3"><b>{name(user(s.teacher_id))}</b><p className="text-xs text-slate-500">{depName(s.department_id)}</p></td>
@@ -235,7 +244,7 @@ export default function SupervisionPage() {
                         ? <a className="block font-bold text-emerald-600 underline" target="_blank" href={`/api/onedrive-file?account=${ACCOUNT}&itemId=${s.plan_item_id}`}>ดูแผน</a>
                         : <span className="block text-xs font-bold text-amber-600">ยังไม่ส่ง</span>}
                       {mine && fileInput(s, "plan")}
-                      <button className="block text-xs text-blue-600 underline" onClick={() => { setTalk(s.id); setText(""); }}>ความเห็น ({notes(s.id).length})</button>
+                      {(isAdmin || mine || ids.includes(d.me.id) || (isHead && s.department_id === d.me.department_id)) && <button className="block text-xs text-blue-600 underline" onClick={() => { setTalk(s.id); setText(""); }}>ความเห็น ({notes(s.id).length})</button>}
                     </td>
                     <td className="px-4 py-3 space-y-1"><div className="flex max-w-40 flex-wrap gap-1">{s.photos.map((id: string) => <span key={id} className="relative">
                       <a href={fileUrl(id)} target="_blank"><img src={fileUrl(id)} alt="" loading="lazy" className="h-12 w-12 rounded object-cover" /></a>
@@ -257,9 +266,9 @@ export default function SupervisionPage() {
             {d.users.filter((u: any) => u.department_id).map((u: any) => <option key={u.id} value={u.id}>{name(u)} · {depName(u.department_id)}</option>)}
           </select>}
           <input type="date" className={box} value={date} onChange={e => setDate(e.target.value)} />
-          <select className={box} value={slot} onChange={e => setSlot(e.target.value)}>
+          <select className={box} value={slot} onChange={e => { setSlot(e.target.value); const x = periods.find(q => q.slot_id === e.target.value); if (x) setRoom(x.room); }}>
             <option value="">ยังไม่เลือกคาบ (จองวันไว้ก่อน)</option>
-            {d.slots.map((s: any) => <option key={s.id} value={s.id}>{slotName(s.id)}</option>)}
+            {periods.map(q => <option key={q.slot_id} value={q.slot_id}>{q.st.slice(0, 5)}–{q.en.slice(0, 5)} · {q.room} · {q.subject}</option>)}
           </select>
           <input className={box} placeholder="ห้อง" value={room} onChange={e => setRoom(e.target.value)} />
           <select className={box} value={method} onChange={e => setMethod(e.target.value)}>

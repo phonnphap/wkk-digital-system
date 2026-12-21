@@ -1,0 +1,92 @@
+"use client";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { createClient } from "@/lib/supabase/client";
+
+const supabase: any = createClient();
+const name = (u: any) => `${u?.title ?? ""}${u?.first_name ?? ""} ${u?.last_name ?? ""}`;
+const box = "rounded-xl border border-slate-200 bg-white px-3 py-2";
+
+export default function AssignPage() {
+  const [d, setD] = useState<any>(null);
+  const [dep, setDep] = useState("");
+  const [who, setWho] = useState("");
+  const [n, setN] = useState(1);
+  const [cand, setCand] = useState<any[]>([]);
+
+  const load = useCallback(async () => {
+    const res = await Promise.all([
+      supabase.from("users").select("id,title,first_name,last_name"),
+      supabase.from("departments").select("*"),
+      supabase.from("sv_evaluators").select("*"),
+      supabase.from("sv_sessions").select("*").eq("status", "booked").gte("supervise_date", new Date().toLocaleDateString("sv-SE")).order("supervise_date"),
+      supabase.from("sv_session_evaluators").select("*"),
+      dep ? supabase.rpc("sv_candidates", { dep }) : Promise.resolve({ data: [] }),
+    ]);
+    const bad: any = res.find((r: any) => r.error);
+    if (bad) return alert(bad.error.message);
+    const [users, deps, evs, sessions, links, c] = res.map((r: any) => r.data);
+    setD({ users, deps, evs, sessions, links }); setCand(c);
+  }, [dep]);
+  useEffect(() => { load(); }, [load]);
+
+  if (!d) return <p className="p-4">กำลังโหลด...</p>;
+  const user = (id: string) => d.users.find((u: any) => u.id === id);
+  const evs = d.evs.filter((v: any) => v.department_id === dep);
+  const sessions = d.sessions.filter((s: any) => s.department_id === dep);
+  const of = (uid: string) => sessions.filter((s: any) => d.links.some((l: any) => l.session_id === s.id && l.user_id === uid));
+
+  async function toggle(sid: string, on: boolean, free: boolean) {
+    if (on && !free && !confirm("ผู้นิเทศติดคาบสอนเวลานี้ ยืนยันให้รับ?")) return;
+    const { error } = await supabase.rpc("sv_assign", { p_sid: sid, p_user: who, p_on: on });
+    if (error) alert(error.message);
+    load();
+  }
+  async function auto() {
+    const { data, error } = await supabase.rpc("sv_auto", { dep, n });
+    if (error) alert(error.message); else alert(`จัดเพิ่ม ${data} ตำแหน่ง`);
+    load();
+  }
+
+  return (
+    <main className="mx-auto max-w-4xl space-y-4 p-4 text-sm">
+      <Link href="/supervision" className="text-blue-600">← กลับ</Link>
+      <h1 className="text-xl font-black">จัดผู้นิเทศ</h1>
+      <div className="flex flex-wrap items-center gap-2">
+        <select className={box} value={dep} onChange={e => { setDep(e.target.value); setWho(""); }}>
+          <option value="">เลือกกลุ่มสาระ</option>
+          {d.deps.map((x: any) => <option key={x.id} value={x.id}>{x.name ?? x.name_th}</option>)}
+        </select>
+        <label>ผู้นิเทศต่อครู 1 คน <input type="number" min={1} max={3} value={n} onChange={e => setN(Number(e.target.value))} className={box + " w-20"} /></label>
+        <button disabled={!dep} onClick={auto} className="rounded-xl bg-blue-600 px-4 py-2 font-bold text-white disabled:opacity-40">จัดอัตโนมัติ</button>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {evs.map((v: any) => (
+          <button key={v.user_id} onClick={() => setWho(v.user_id)} className={`rounded-2xl border p-3 text-left ${who === v.user_id ? "border-blue-600 bg-blue-50" : "bg-white"}`}>
+            <b>{name(user(v.user_id))}</b> · {of(v.user_id).length} คน
+            <p className="text-slate-500">{of(v.user_id).map((s: any) => name(user(s.teacher_id))).join(", ") || "ยังไม่มี"}</p>
+          </button>
+        ))}
+      </div>
+      {who && (
+        <section className="rounded-2xl border bg-white p-4">
+          <h2 className="mb-2 font-black">เลือกครูที่ {name(user(who))} จะนิเทศ</h2>
+          {sessions.map((s: any) => {
+            const c = cand.find((x: any) => x.session_id === s.id && x.user_id === who);
+            const on = d.links.some((l: any) => l.session_id === s.id && l.user_id === who);
+            if (!c) return null;
+            return (
+              <label key={s.id} className="flex flex-wrap items-center gap-2 border-t py-2">
+                <input type="checkbox" checked={on} disabled={!on && c.clash} onChange={e => toggle(s.id, e.target.checked, c.free)} />
+                <b>{name(user(s.teacher_id))}</b> {s.supervise_date} · {s.time_text ?? "ยังไม่มีเวลา"}
+                <span className={c.clash ? "text-red-600" : !s.time_text ? "text-slate-400" : c.free ? "text-emerald-600" : "text-amber-600"}>
+                  {c.clash ? "ชนนัดนิเทศอื่น" : !s.time_text ? "ตรวจคาบว่างไม่ได้" : c.free ? "ว่าง" : "ติดคาบ"}
+                </span>
+              </label>
+            );
+          })}
+        </section>
+      )}
+    </main>
+  );
+}

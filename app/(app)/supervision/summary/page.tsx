@@ -60,11 +60,12 @@ export default function SummaryPage() {
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[640px] text-left bg-white">
-          <thead><tr>{["วันที่", "ครู", "หมวด", "ด้าน 1", "ด้าน 2", "ด้าน 3", "สรุป", "ร้อยละ"].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
+          <thead><tr>{["วันที่", "ครู", "หมวด", "ด้าน 1", "ด้าน 2", "ด้าน 3", "สรุป", "ร้อยละ", "เอกสาร"].map(h => <th key={h} className="p-2">{h}</th>)}</tr></thead>
           <tbody>{rows.map(r => (
             <tr key={r.id} className="border-t">
               {[r.supervise_date, `${r.teacher?.first_name ?? ""} ${r.teacher?.last_name ?? ""}`, r.dep, ...r.levels.map(level),
                 level(r.levels.includes(null) ? null : overall(r.levels)), r.percent?.toFixed(1) ?? "—"].map((c, i) => <td key={i} className="p-2">{c}</td>)}
+              <td className="p-2 whitespace-nowrap"><a className="mr-2 text-blue-600 underline" href={`/supervision/booklet?id=${r.id}`}>เล่ม</a><a className="text-blue-600 underline" href={`/supervision/satisfaction?id=${r.id}`}>ความพึงพอใจ</a></td>
             </tr>
           ))}</tbody>
         </table>
