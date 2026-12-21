@@ -17,6 +17,7 @@ export default function SupervisionPage() {
   const [method, setMethod] = useState("5E");
   const [evals, setEvals] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   const load = useCallback(async () => {
     const { data: auth } = await supabase.auth.getUser();
@@ -29,13 +30,15 @@ export default function SupervisionPage() {
       supabase.from("sv_session_evaluators").select("*"),
       supabase.from("academic_years").select("*").eq("is_current", true).limit(1),
     ]);
-    const err = res.find(r => r.error);
-    if (err) return alert(err.error.message);
+    const names = ["users", "departments", "time_slots", "sv_evaluators", "sv_sessions", "sv_session_evaluators", "academic_years"];
+    const bad = res.findIndex(r => r.error);
+    if (bad >= 0) return setLoadError(`ตาราง ${names[bad]}: ${res[bad].error.message}`);
     const [users, deps, slots, evs, sessions, links, years] = res.map(r => r.data);
     setD({ users, deps, slots, evs, sessions, links, year: years[0], me: users.find((u: any) => u.auth_id === auth.user?.id) });
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  if (loadError) return <p className="p-6 text-red-600">โหลดไม่สำเร็จ — {loadError}</p>;
   if (!d) return <p className="p-6">กำลังโหลด...</p>;
   if (!d.me) return <p className="p-6">กรุณาเข้าสู่ระบบ</p>;
   const user = (id: string) => d.users.find((u: any) => u.id === id);
