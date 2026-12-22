@@ -13,6 +13,10 @@ export default function SettingsPage() {
   const [deps, setDeps] = useState<any[]>([]);
   const [list, setList] = useState<any[]>([]);
   const [uid, setUid] = useState("");
+  const [q, setQ] = useState("");
+  const [tags, setTags] = useState<any[]>([]);
+  const [tq, setTq] = useState("");
+  const [tag, setTag] = useState("");
   const [dep, setDep] = useState("");
   const [kind, setKind] = useState("head");
 
@@ -32,7 +36,7 @@ export default function SettingsPage() {
     const ids = dep === "all" ? deps.map(d => d.id) : [dep];
     const { error } = await supabase.from("sv_evaluators").upsert(ids.map(id => ({ user_id: uid, department_id: id, kind })));
     if (error) return alert(error.message);
-    setUid(""); load();
+    setUid(""); setQ(""); load();
   }
   async function remove(v: any) {
     if (!confirm("ลบผู้นิเทศคนนี้?")) return;
@@ -40,15 +44,25 @@ export default function SettingsPage() {
     if (error) alert(error.message); else load();
   }
 
+  const loadTags = useCallback(async () => { const { data } = await supabase.from("sv_tags").select("*"); setTags(data ?? []); }, []);
+  useEffect(() => { loadTags(); }, [loadTags]);
+  async function addTag() {
+    const u = users.find(x => name(x).trim() === tq.trim());
+    if (!u || !tag.trim()) return alert("เลือกชื่อและกรอกกลุ่มพิเศษ");
+    const { error } = await supabase.from("sv_tags").upsert({ user_id: u.id, tag: tag.trim() });
+    if (error) return alert(error.message);
+    setTq(""); setTag(""); loadTags();
+  }
+  async function delTag(id: string) { await supabase.from("sv_tags").delete().eq("user_id", id); loadTags(); }
+
   return (
     <main className="mx-auto max-w-4xl space-y-4 p-4 text-sm">
       <Link href="/supervision" className="text-blue-600">← กลับ</Link>
       <h1 className="text-xl font-black">ตั้งค่าผู้นิเทศ</h1>
       <div className="grid gap-2 rounded-2xl border bg-white p-4 sm:grid-cols-4">
-        <select className={box} value={uid} onChange={e => setUid(e.target.value)}>
-          <option value="">เลือกบุคลากร</option>
-          {users.map(u => <option key={u.id} value={u.id}>{name(u)}</option>)}
-        </select>
+        <input list="people" className={box} placeholder="พิมพ์ค้นหาชื่อ" value={q}
+          onChange={e => { setQ(e.target.value); setUid(users.find(u => name(u).trim() === e.target.value.trim())?.id ?? ""); }} />
+        <datalist id="people">{users.map(u => <option key={u.id} value={name(u).trim()} />)}</datalist>
         <select className={box} value={kind} onChange={e => setKind(e.target.value)}>
           {Object.entries(KINDS).map(([k, v]: any) => <option key={k} value={k}>{v}</option>)}
         </select>
@@ -73,6 +87,21 @@ export default function SettingsPage() {
           </section>
         ))}
       </div>
+      <section className="rounded-2xl border bg-white p-4">
+        <h2 className="mb-1 font-black">กลุ่มพิเศษ (ล็อกผู้นิเทศเฉพาะกลุ่ม)</h2>
+        <p className="mb-2 text-slate-500">ครูที่มีป้ายกลุ่ม เช่น คอมพิวเตอร์ นาฏศิลป์ ดนตรี จะถูกจัดให้ผู้นิเทศที่มีป้ายเดียวกันเท่านั้น (ติดป้ายให้ผู้นิเทศด้วย)</p>
+        <div className="grid gap-2 sm:grid-cols-3">
+          <input list="people" className={box} placeholder="ค้นหาชื่อ" value={tq} onChange={e => setTq(e.target.value)} />
+          <input className={box} placeholder="กลุ่ม เช่น คอมพิวเตอร์" value={tag} onChange={e => setTag(e.target.value)} />
+          <button onClick={addTag} className="rounded-xl bg-blue-600 font-bold text-white">บันทึก</button>
+        </div>
+        {tags.map(t => (
+          <p key={t.user_id} className="flex justify-between py-1">
+            <span>{name(users.find(u => u.id === t.user_id))} · <b>{t.tag}</b></span>
+            <button onClick={() => delTag(t.user_id)} className="text-red-600">ลบ</button>
+          </p>
+        ))}
+      </section>
     </main>
   );
 }

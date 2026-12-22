@@ -47,5 +47,27 @@ export async function POST(req: NextRequest) {
       .then(r => r.ok).catch(() => false);
     if (ok) sent += messages.length; else await admin.from("sv_reminders").delete().match(key);
   }
+  // เตือนครูที่ยังไม่ส่งแผน: 5, 4 และ 3 วันก่อนนิเทศ (วันที่ 3 = วันสุดท้าย ก่อนระบบล็อก) หลัง 08:00 น.
+  const hour = Number(new Date().toLocaleString("en-GB", { hour: "2-digit", hour12: false, timeZone: "Asia/Bangkok" }));
+  if (hour >= 8) {
+    const { data: noPlan } = await admin.from("sv_sessions").select("*").eq("status", "booked").is("plan_item_id", null)
+      .in("supervise_date", [day(3 * 86400000), day(4 * 86400000), day(5 * 86400000)]);
+    for (const s of noPlan ?? []) {
+      const left = Math.round((new Date(s.supervise_date + "T00:00:00+07:00").getTime() - new Date(day(0) + "T00:00:00+07:00").getTime()) / 86400000);
+      const key = { session_id: s.id, stage: `plan${left}`, starts_at: new Date(s.supervise_date + "T00:00:00+07:00").toISOString() };
+      if ((await admin.from("sv_reminders").insert(key)).error) continue;
+      const { data: u } = await admin.from("users").select("email").eq("id", s.teacher_id).single();
+      if (!u?.email) continue;
+      const title = left === 3 ? "📄 วันนี้เป็นวันสุดท้ายในการส่งแผนการสอนสำหรับนิเทศ" : `📄 ยังไม่ได้ส่งแผนการสอนสำหรับนิเทศ (เหลือ ${left - 3} วัน)`;
+      const ok = await fetch(flow, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages: [{
+        key: `svplan:${s.id}:${u.email.toLowerCase()}`, recipient: u.email,
+        card: wrapCard([tb(title, { weight: "Bolder", size: "Large", color: "Warning" }),
+          facts([["วันนิเทศ", thDate(s.supervise_date)], ["เวลา", s.time_text ?? "-"]]),
+          tb("ระบบล็อกการส่งแผนก่อนวันนิเทศ 3 วัน", { isSubtle: true, size: "Small" })],
+          [openUrl("ส่งแผนในระบบ", `${SITE}/supervision`)], "ระบบนิเทศการสอน · โรงเรียนวัดเขียนเขต"),
+        notify: true, notifyText: `🔔 ${title}` }] }) }).then(r => r.ok).catch(() => false);
+      if (ok) sent++; else await admin.from("sv_reminders").delete().match(key);
+    }
+  }
   return NextResponse.json({ ok: true, sent });
 }

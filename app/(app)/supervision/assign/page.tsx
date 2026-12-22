@@ -11,6 +11,7 @@ export default function AssignPage() {
   const [d, setD] = useState<any>(null);
   const [dep, setDep] = useState("");
   const [who, setWho] = useState("");
+  const [mode, setMode] = useState<"ev" | "se">("se");
   const [n, setN] = useState(1);
   const [cand, setCand] = useState<any[]>([]);
 
@@ -36,9 +37,9 @@ export default function AssignPage() {
   const sessions = d.sessions.filter((s: any) => s.department_id === dep);
   const of = (uid: string) => sessions.filter((s: any) => d.links.some((l: any) => l.session_id === s.id && l.user_id === uid));
 
-  async function toggle(sid: string, on: boolean, free: boolean) {
+  async function toggle(sid: string, uid: string, on: boolean, free: boolean) {
     if (on && !free && !confirm("ผู้นิเทศติดคาบสอนเวลานี้ ยืนยันให้รับ?")) return;
-    const { error } = await supabase.rpc("sv_assign", { p_sid: sid, p_user: who, p_on: on });
+    const { error } = await supabase.rpc("sv_assign", { p_sid: sid, p_user: uid, p_on: on });
     if (error) alert(error.message);
     load();
   }
@@ -68,7 +69,33 @@ export default function AssignPage() {
           </button>
         ))}
       </div>
-      {who && (
+      <div className="flex gap-2">
+        {([["se", "ตามผู้รับการนิเทศ (เช็กลิสต์)"], ["ev", "ตามผู้นิเทศ"]] as const).map(([k, l]) => (
+          <button key={k} onClick={() => setMode(k)} className={`rounded-xl border px-3 py-2 font-bold ${mode === k ? "bg-blue-600 text-white" : "bg-white"}`}>{l}</button>
+        ))}
+      </div>
+      {mode === "se" && sessions.map((s: any) => {
+        const cs = cand.filter((x: any) => x.session_id === s.id).sort((a: any, b: any) => Number(b.free) - Number(a.free) || a.load - b.load);
+        return (
+          <section key={s.id} className="rounded-2xl border bg-white p-3">
+            <b>{name(user(s.teacher_id))}</b> · {s.supervise_date} · {s.time_text ?? "ยังไม่มีเวลา"}
+            {cs.length === 0 && <p className="text-amber-600">ไม่มีผู้นิเทศที่เข้าเงื่อนไข (หรือติดกลุ่มพิเศษ)</p>}
+            <div className="mt-2 flex flex-wrap gap-2">
+              {cs.map((c: any) => {
+                const on = d.links.some((l: any) => l.session_id === s.id && l.user_id === c.user_id);
+                return (
+                  <label key={c.user_id} className="rounded-full border px-3 py-1">
+                    <input type="checkbox" checked={on} disabled={!on && c.clash} onChange={e => toggle(s.id, c.user_id, e.target.checked, c.free)} /> {name(user(c.user_id))}{" "}
+                    <span className={c.clash ? "text-red-600" : c.free ? "text-emerald-600" : "text-amber-600"}>{c.clash ? "ชนนัด" : c.free ? "ว่าง" : "ติดคาบ"}</span>
+                    <span className="text-slate-400"> ({c.load})</span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+      {mode === "ev" && who && (
         <section className="rounded-2xl border bg-white p-4">
           <h2 className="mb-2 font-black">เลือกครูที่ {name(user(who))} จะนิเทศ</h2>
           {sessions.map((s: any) => {
@@ -77,7 +104,7 @@ export default function AssignPage() {
             if (!c) return null;
             return (
               <label key={s.id} className="flex flex-wrap items-center gap-2 border-t py-2">
-                <input type="checkbox" checked={on} disabled={!on && c.clash} onChange={e => toggle(s.id, e.target.checked, c.free)} />
+                <input type="checkbox" checked={on} disabled={!on && c.clash} onChange={e => toggle(s.id, who, e.target.checked, c.free)} />
                 <b>{name(user(s.teacher_id))}</b> {s.supervise_date} · {s.time_text ?? "ยังไม่มีเวลา"}
                 <span className={c.clash ? "text-red-600" : !s.time_text ? "text-slate-400" : c.free ? "text-emerald-600" : "text-amber-600"}>
                   {c.clash ? "ชนนัดนิเทศอื่น" : !s.time_text ? "ตรวจคาบว่างไม่ได้" : c.free ? "ว่าง" : "ติดคาบ"}

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { FORMS, LEVELS, SCORES, SATISFACTION, formLevel, overall } from "../forms";
 
-import { fillTemplate } from "./fill-template";
+import { fillTemplate } from "./template";
 
 const supabase: any = createClient();
 const esc = (v: any) => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" } as any)[c]);

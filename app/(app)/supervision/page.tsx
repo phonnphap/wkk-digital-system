@@ -2,6 +2,7 @@
 // วางที่ app/supervision/page.tsx
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { METHODS } from "./forms";
 
 const supabase: any = createClient();
 const ACCOUNT = "academic@khienkhet.ac.th";
@@ -16,7 +17,8 @@ export default function SupervisionPage() {
   const [date, setDate] = useState("");
   const [slot, setSlot] = useState("");
   const [room, setRoom] = useState("");
-  const [method, setMethod] = useState("5E");
+  const [methods, setMethods] = useState<string[]>([]);
+  const [methodOther, setMethodOther] = useState("");
   const [evals, setEvals] = useState<string[]>([]);
   const [teacher, setTeacher] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
@@ -63,17 +65,21 @@ export default function SupervisionPage() {
   const user = (id: string) => d.users.find((u: any) => u.id === id);
   const slotName = (id: string) => { const s = d.slots.find((x: any) => x.id === id); return s?.name ?? s?.start_time ?? "—"; };
 
-  function reset() { setEditId(null); setTeacher(""); setDate(""); setSlot(""); setRoom(""); setEvals([]); }
+  function reset() { setEditId(null); setTeacher(""); setDate(""); setSlot(""); setRoom(""); setEvals([]); setMethods([]); setMethodOther(""); }
   async function book() {
     setBusy(true);
-    const { error } = await supabase.rpc("sv_save", { p_sid: editId, p_teacher: teacher || d.me.id, d: date, s: slot || null, evals, p_room: room, p_method: method });
+    const methodText = [...methods, ...(methodOther.trim() ? ["อื่นๆ: " + methodOther.trim()] : [])].join(" | ");
+    const { error } = editId
+      ? await supabase.rpc("sv_edit", { p_sid: editId, d: date, s: slot || null, p_room: room, p_method: methodText })
+      : await supabase.rpc("sv_save", { p_sid: null, p_teacher: teacher || d.me.id, d: date, s: slot || null, evals: [], p_room: room, p_method: methodText });
     setBusy(false);
     if (error) return alert(error.message.includes("เต็ม") ? "⚠️ " + error.message + " กรุณาเลือกวันอื่น" : error.message);
     reset(); load();
   }
   function edit(s: any) {
     setEditId(s.id); setTeacher(s.teacher_id); setDate(s.supervise_date); setSlot(s.time_slot_id ?? "");
-    setRoom(s.room ?? ""); setMethod(s.method ?? "5E");
+    setRoom(s.room ?? ""); const ms = String(s.method ?? "").split(" | ").filter(Boolean);
+    setMethods(ms.filter(x => METHODS.includes(x))); setMethodOther((ms.find(x => x.startsWith("อื่นๆ: ")) ?? "").slice(7));
     setEvals(d.links.filter((l: any) => l.session_id === s.id).map((l: any) => l.user_id));
     document.getElementById("sv-form")?.scrollIntoView({ behavior: "smooth" });
   }
@@ -117,6 +123,21 @@ export default function SupervisionPage() {
   const alerts = over.filter((s: any) => isAdmin || s.teacher_id === d.me.id || (isHead && s.department_id === d.me.department_id));
   const today = new Date().toLocaleDateString("sv-SE");
   const toWatch = d.sessions.filter((s: any) => s.supervise_date >= today && d.links.some((l: any) => l.session_id === s.id && l.user_id === d.me.id));
+  const daysTo = (x: string) => Math.round((new Date(x + "T00:00:00").getTime() - new Date(today + "T00:00:00").getTime()) / 86400000);
+  const toPlan = d.sessions.filter((s: any) => s.teacher_id === d.me.id && !s.plan_item_id && daysTo(s.supervise_date) >= 0 && daysTo(s.supervise_date) <= 7);
+  function exportWord() {
+    const t0 = (s: any) => String(s.time_text ?? "99:99").replace(".", ":");
+    const sorted = [...rows].sort((a: any, b: any) => (a.supervise_date + t0(a)).localeCompare(b.supervise_date + t0(b)));
+    const KIND: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3+" };
+    const body = ([...new Set(sorted.map((s: any) => s.department_id))] as string[]).map(dep => `<h2>กลุ่มสาระ${depName(dep)}</h2>
+      <table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%"><tr><th>ที่</th><th>วันที่</th><th>เวลา</th><th>ผู้รับการนิเทศ</th><th>ห้อง</th><th>รูปแบบ</th><th>ผู้นิเทศ</th></tr>
+      ${sorted.filter((s: any) => s.department_id === dep).map((s: any, i: number) => `<tr><td>${i + 1}</td><td>${thDate(s.supervise_date)}</td><td>${s.time_text ?? "-"}</td><td>${name(user(s.teacher_id))}</td><td>${s.room ?? "-"}</td><td>${String(s.method ?? "").split(" | ").map(m => m.split(" (")[0]).join(", ") || "-"}</td><td>${d.links.filter((l: any) => l.session_id === s.id).map((l: any) => name(user(l.user_id))).join(", ") || "-"}</td></tr>`).join("")}</table>
+      <p><b>รายชื่อผู้นิเทศของหมวด:</b> ${d.evs.filter((v: any) => v.department_id === dep).map((v: any) => `${name(user(v.user_id))} (${KIND[v.kind]})`).join(", ") || "-"}</p>`).join("");
+    const html = `<html><head><meta charset="utf-8"><style>body{font-family:'TH Sarabun New',sans-serif;font-size:14pt}</style></head><body><h1>ตารางนิเทศการสอน ภาคเรียนที่ ${d.year?.semester}/${d.year?.year_name}</h1>${body}</body></html>`;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff", html], { type: "application/msword" }));
+    a.download = "ตารางนิเทศ.doc"; a.click();
+  }
   const fileUrl = (id: string) => `/api/onedrive-file?account=${ACCOUNT}&itemId=${id}`;
   const closePreview = () => { pending?.urls.forEach(u => URL.revokeObjectURL(u)); setPending(null); };
   const notes = (id: string) => d.comments.filter((c: any) => c.session_id === id);
@@ -153,6 +174,7 @@ export default function SupervisionPage() {
           <p className="text-sm text-blue-100">ภาคเรียนที่ {d.year?.semester}/{d.year?.year_name} · {isAdmin ? "ทั้งโรงเรียน" : depName(d.me.department_id)}</p>
         </div>
         <nav className="flex gap-2 text-sm font-bold">
+          <button onClick={exportWord} className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25">ส่งออก Word</button>
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/evaluate">แบบประเมิน</a>
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/summary">สรุปคะแนน</a>
           {(isAdmin || d.evs.some((v: any) => v.user_id === d.me.id && v.kind === "head")) && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/assign">จัดผู้นิเทศ</a>}
@@ -172,6 +194,12 @@ export default function SupervisionPage() {
           <b>🔔 คุณเป็นผู้นิเทศ {toWatch.length} รายการ</b>
           {toWatch.map((s: any) => <p key={s.id}>{thDate(s.supervise_date)} · {name(user(s.teacher_id))} · {s.plan_item_id
             ? <a className="font-bold underline" target="_blank" href={fileUrl(s.plan_item_id)}>เปิดแผนการสอน</a> : "ยังไม่ส่งแผน"}</p>)}
+        </div>
+      )}
+      {toPlan.length > 0 && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          <b>📄 ยังไม่ได้ส่งแผนการสอนสำหรับนิเทศ</b>
+          {toPlan.map((s: any) => <p key={s.id}>นิเทศวันที่ {thDate(s.supervise_date)} · {daysTo(s.supervise_date) >= 3 ? `ส่งได้ถึง ${thDate(new Date(new Date(s.supervise_date + "T00:00:00").getTime() - 3 * 86400000).toLocaleDateString("sv-SE"))} (ระบบล็อกก่อนนิเทศ 3 วัน)` : "เลยกำหนดแล้ว ติดต่อผู้ดูแล"}</p>)}
         </div>
       )}
       {toFix.length > 0 && (
@@ -237,7 +265,7 @@ export default function SupervisionPage() {
                       {(isAdmin || mine) && <button className="mr-2 text-xs text-blue-600 underline" onClick={() => edit(s)}>แก้ไข</button>}
                       {isAdmin && <button className="text-xs text-red-600 underline" onClick={() => cancel(s.id)}>ยกเลิก</button>}</td>
                     <td className="px-4 py-3"><b>{name(user(s.teacher_id))}</b><p className="text-xs text-slate-500">{depName(s.department_id)}</p></td>
-                    <td className="px-4 py-3">{s.room || "—"}<p className="text-xs text-indigo-600">{s.method}</p></td>
+                    <td className="px-4 py-3">{s.room || "—"}<p className="text-xs text-indigo-600">{String(s.method ?? "").split(" | ").map(m => m.split(" (")[0]).join(", ")}</p></td>
                     <td className="px-4 py-3">{ids.map((i: string) => <p key={i}>{name(user(i))}</p>)}</td>
                     <td className="px-4 py-3 space-y-1">
                       {s.plan_item_id
@@ -271,18 +299,14 @@ export default function SupervisionPage() {
             {periods.map(q => <option key={q.slot_id} value={q.slot_id}>{q.st.slice(0, 5)}–{q.en.slice(0, 5)} · {q.room} · {q.subject}</option>)}
           </select>
           <input className={box} placeholder="ห้อง" value={room} onChange={e => setRoom(e.target.value)} />
-          <select className={box} value={method} onChange={e => setMethod(e.target.value)}>
-            {["5E", "7E", "Active Learning"].map(m => <option key={m}>{m}</option>)}
-          </select>
-          <div className="flex flex-wrap gap-2 text-sm sm:col-span-2">
-            {!myEvals.length && <p className="text-amber-600">ยังไม่ได้กำหนดผู้นิเทศของหมวดนี้</p>}
-            {myEvals.map((v: any) => (
-              <label key={v.user_id} className="rounded-full border border-slate-200 px-3 py-1.5">
-                <input type="checkbox" checked={evals.includes(v.user_id)}
-                  onChange={e => setEvals(e.target.checked ? [...evals, v.user_id] : evals.filter(x => x !== v.user_id))} /> {name(user(v.user_id))}
-              </label>
-            ))}
-          </div>
+          <details className="rounded-xl border border-slate-200 p-3 sm:col-span-2">
+            <summary className="cursor-pointer font-bold">รูปแบบการจัดการเรียนรู้ (เลือกแล้ว {methods.length + (methodOther.trim() ? 1 : 0)})</summary>
+            <div className="mt-2 grid gap-1 sm:grid-cols-2">
+              {METHODS.map(m => <label key={m} className="text-xs"><input type="checkbox" checked={methods.includes(m)} onChange={e => setMethods(e.target.checked ? [...methods, m] : methods.filter(x => x !== m))} /> {m}</label>)}
+            </div>
+            <input className={box + " mt-2"} placeholder="อื่นๆ (โปรดระบุ) พิมพ์เพิ่มเติมได้" value={methodOther} onChange={e => setMethodOther(e.target.value)} />
+          </details>
+          <p className="text-xs text-slate-500 sm:col-span-2">ผู้นิเทศหัวหน้าหมวดเป็นผู้จัดให้ภายหลัง · หากหมวดเต็มวันนั้น ผู้ที่ลงทีหลังต้องเลื่อนวัน</p>
           <button disabled={busy || !date || (isAdmin && !teacher)} onClick={book}
             className="rounded-xl bg-blue-600 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-40 sm:col-span-2">{editId ? "บันทึกการแก้ไข" : "บันทึก"}</button>
           {editId && <button onClick={reset} className="text-slate-500 sm:col-span-2">เลิกแก้ไข</button>}
