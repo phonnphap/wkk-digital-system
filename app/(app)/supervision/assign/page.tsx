@@ -4,7 +4,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
 const supabase: any = createClient();
-const name = (u: any) => `${u?.title ?? ""}${u?.first_name ?? ""} ${u?.last_name ?? ""}`;
+const name = (u: any) => `${u?.title ?? ""}${u?.first_name ?? ""} ${u?.last_name ?? ""}${u?.position ? ` (${u.position})` : ""}`;
 const box = "rounded-xl border border-slate-200 bg-white px-3 py-2";
 
 export default function AssignPage() {
@@ -17,7 +17,7 @@ export default function AssignPage() {
 
   const load = useCallback(async () => {
     const res = await Promise.all([
-      supabase.from("users").select("id,title,first_name,last_name"),
+      supabase.from("users").select("id,title,first_name,last_name,position"),
       supabase.from("departments").select("*"),
       supabase.from("sv_evaluators").select("*"),
       supabase.from("sv_sessions").select("*").eq("status", "booked").gte("supervise_date", new Date().toLocaleDateString("sv-SE")).order("supervise_date"),

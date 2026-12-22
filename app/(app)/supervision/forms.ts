@@ -45,3 +45,8 @@ export const METHODS = [
   "Lecture / Presentation (การบรรยายประกอบสื่อ)",
   "BBL: Brain-Based Learning (การเรียนรู้โดยใช้สมองเป็นฐาน)",
 ];
+
+// ตัดครูภาษาอังกฤษ / role staff / นิสิตฝึกประสบการณ์ ออกจากรายชื่อ
+export const isEligible = (u: any) =>
+  (u?.role ?? "") !== "staff" && !String(u?.position ?? "").includes("นิสิตฝึกประสบการณ์") &&
+  /[ก-๙]/.test(`${u?.first_name ?? ""}${u?.last_name ?? ""}`);

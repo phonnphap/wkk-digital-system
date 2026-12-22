@@ -2,7 +2,7 @@
 // วางที่ app/supervision/page.tsx
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { METHODS } from "./forms";
+import { METHODS, isEligible } from "./forms";
 
 const supabase: any = createClient();
 const ACCOUNT = "academic@khienkhet.ac.th";
@@ -33,7 +33,7 @@ export default function SupervisionPage() {
   const load = useCallback(async () => {
     const { data: auth } = await supabase.auth.getUser();
     const res = await Promise.all([
-      supabase.from("users").select("id,auth_id,email,role,title,first_name,last_name,department_id"),
+      supabase.from("users").select("id,auth_id,email,role,title,first_name,last_name,position,department_id"),
       supabase.from("departments").select("*"),
       supabase.from("time_slots").select("*"),
       supabase.from("sv_evaluators").select("*"),
@@ -132,7 +132,7 @@ export default function SupervisionPage() {
     const body = ([...new Set(sorted.map((s: any) => s.department_id))] as string[]).map(dep => `<h2>กลุ่มสาระ${depName(dep)}</h2>
       <table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%"><tr><th>ที่</th><th>วันที่</th><th>เวลา</th><th>ผู้รับการนิเทศ</th><th>ห้อง</th><th>รูปแบบ</th><th>ผู้นิเทศ</th></tr>
       ${sorted.filter((s: any) => s.department_id === dep).map((s: any, i: number) => `<tr><td>${i + 1}</td><td>${thDate(s.supervise_date)}</td><td>${s.time_text ?? "-"}</td><td>${name(user(s.teacher_id))}</td><td>${s.room ?? "-"}</td><td>${String(s.method ?? "").split(" | ").map(m => m.split(" (")[0]).join(", ") || "-"}</td><td>${d.links.filter((l: any) => l.session_id === s.id).map((l: any) => name(user(l.user_id))).join(", ") || "-"}</td></tr>`).join("")}</table>
-      <p><b>รายชื่อผู้นิเทศของหมวด:</b> ${d.evs.filter((v: any) => v.department_id === dep).map((v: any) => `${name(user(v.user_id))} (${KIND[v.kind]})`).join(", ") || "-"}</p>`).join("");
+      <p><b>รายชื่อผู้นิเทศของหมวด:</b> ${d.evs.filter((v: any) => v.department_id === dep).map((v: any) => `${name(user(v.user_id))} ${user(v.user_id)?.position ?? ""} (${KIND[v.kind]})`).join(", ") || "-"}</p>`).join("");
     const html = `<html><head><meta charset="utf-8"><style>body{font-family:'TH Sarabun New',sans-serif;font-size:14pt}</style></head><body><h1>ตารางนิเทศการสอน ภาคเรียนที่ ${d.year?.semester}/${d.year?.year_name}</h1>${body}</body></html>`;
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob(["\ufeff", html], { type: "application/msword" }));
@@ -264,9 +264,9 @@ export default function SupervisionPage() {
                     <td className="px-4 py-3 whitespace-nowrap"><b>{thDate(s.supervise_date)}</b>{over.includes(s) && <span className="ml-1 text-xs font-bold text-red-600">ต้องเลื่อน</span>}<p className="text-xs text-slate-500">{s.time_text || (s.time_slot_id ? slotName(s.time_slot_id) : "ยังไม่เลือกคาบ")}</p>
                       {(isAdmin || mine) && <button className="mr-2 text-xs text-blue-600 underline" onClick={() => edit(s)}>แก้ไข</button>}
                       {isAdmin && <button className="text-xs text-red-600 underline" onClick={() => cancel(s.id)}>ยกเลิก</button>}</td>
-                    <td className="px-4 py-3"><b>{name(user(s.teacher_id))}</b><p className="text-xs text-slate-500">{depName(s.department_id)}</p></td>
+                    <td className="px-4 py-3"><b>{name(user(s.teacher_id))}</b><p className="text-xs text-slate-500">{user(s.teacher_id)?.position ?? "-"} · {depName(s.department_id)}</p></td>
                     <td className="px-4 py-3">{s.room || "—"}<p className="text-xs text-indigo-600">{String(s.method ?? "").split(" | ").map(m => m.split(" (")[0]).join(", ")}</p></td>
-                    <td className="px-4 py-3">{ids.map((i: string) => <p key={i}>{name(user(i))}</p>)}</td>
+                    <td className="px-4 py-3">{ids.map((i: string) => <p key={i}>{name(user(i))} <span className="text-xs text-slate-400">{user(i)?.position}</span></p>)}</td>
                     <td className="px-4 py-3 space-y-1">
                       {s.plan_item_id
                         ? <a className="block font-bold text-emerald-600 underline" target="_blank" href={`/api/onedrive-file?account=${ACCOUNT}&itemId=${s.plan_item_id}`}>ดูแผน</a>
@@ -291,7 +291,7 @@ export default function SupervisionPage() {
           <h2 className="font-black text-slate-800 sm:col-span-2">{editId ? "แก้ไขรายการนิเทศ" : "เพิ่มรายการนิเทศ"}</h2>
           {isAdmin && <select className={box + " sm:col-span-2"} disabled={!!editId} value={teacher} onChange={e => { setTeacher(e.target.value); setEvals([]); }}>
             <option value="">เลือกครูผู้รับการนิเทศ</option>
-            {d.users.filter((u: any) => u.department_id).map((u: any) => <option key={u.id} value={u.id}>{name(u)} · {depName(u.department_id)}</option>)}
+            {d.users.filter((u: any) => u.department_id && isEligible(u)).map((u: any) => <option key={u.id} value={u.id}>{name(u)} · {depName(u.department_id)}</option>)}
           </select>}
           <input type="date" className={box} value={date} onChange={e => setDate(e.target.value)} />
           <select className={box} value={slot} onChange={e => { setSlot(e.target.value); const x = periods.find(q => q.slot_id === e.target.value); if (x) setRoom(x.room); }}>

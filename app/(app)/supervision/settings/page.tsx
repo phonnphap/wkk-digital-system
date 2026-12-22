@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { isEligible } from "../forms";
 
 const supabase: any = createClient();
 const KINDS: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3 ขึ้นไป" };
@@ -22,7 +23,7 @@ export default function SettingsPage() {
 
   const load = useCallback(async () => {
     const [u, d, e] = await Promise.all([
-      supabase.from("users").select("id,title,first_name,last_name").order("first_name"),
+      supabase.from("users").select("id,title,first_name,last_name,position,role").order("first_name"),
       supabase.from("departments").select("*"),
       supabase.from("sv_evaluators").select("*"),
     ]);
@@ -44,10 +45,12 @@ export default function SettingsPage() {
     if (error) alert(error.message); else load();
   }
 
+  const people = users.filter(isEligible);
+  const label = (u: any) => (u ? `${name(u).trim()} (${u.position ?? "-"})` : "—");
   const loadTags = useCallback(async () => { const { data } = await supabase.from("sv_tags").select("*"); setTags(data ?? []); }, []);
   useEffect(() => { loadTags(); }, [loadTags]);
   async function addTag() {
-    const u = users.find(x => name(x).trim() === tq.trim());
+    const u = people.find(x => label(x) === tq.trim());
     if (!u || !tag.trim()) return alert("เลือกชื่อและกรอกกลุ่มพิเศษ");
     const { error } = await supabase.from("sv_tags").upsert({ user_id: u.id, tag: tag.trim() });
     if (error) return alert(error.message);
@@ -61,8 +64,8 @@ export default function SettingsPage() {
       <h1 className="text-xl font-black">ตั้งค่าผู้นิเทศ</h1>
       <div className="grid gap-2 rounded-2xl border bg-white p-4 sm:grid-cols-4">
         <input list="people" className={box} placeholder="พิมพ์ค้นหาชื่อ" value={q}
-          onChange={e => { setQ(e.target.value); setUid(users.find(u => name(u).trim() === e.target.value.trim())?.id ?? ""); }} />
-        <datalist id="people">{users.map(u => <option key={u.id} value={name(u).trim()} />)}</datalist>
+          onChange={e => { setQ(e.target.value); setUid(people.find(u => label(u) === e.target.value.trim())?.id ?? ""); }} />
+        <datalist id="people">{people.map(u => <option key={u.id} value={label(u)} />)}</datalist>
         <select className={box} value={kind} onChange={e => setKind(e.target.value)}>
           {Object.entries(KINDS).map(([k, v]: any) => <option key={k} value={k}>{v}</option>)}
         </select>
@@ -80,7 +83,7 @@ export default function SettingsPage() {
             {!list.some(v => v.department_id === d.id) && <p className="text-amber-600">ยังไม่มีผู้นิเทศ</p>}
             {list.filter(v => v.department_id === d.id).map(v => (
               <p key={v.user_id} className="flex justify-between py-1">
-                <span>{name(users.find(u => u.id === v.user_id))} <span className="text-slate-400">· {KINDS[v.kind]}</span></span>
+                <span>{label(users.find(u => u.id === v.user_id))} <span className="text-slate-400">· {KINDS[v.kind]}</span></span>
                 <button onClick={() => remove(v)} className="text-red-600">ลบ</button>
               </p>
             ))}
@@ -97,7 +100,7 @@ export default function SettingsPage() {
         </div>
         {tags.map(t => (
           <p key={t.user_id} className="flex justify-between py-1">
-            <span>{name(users.find(u => u.id === t.user_id))} · <b>{t.tag}</b></span>
+            <span>{label(users.find(u => u.id === t.user_id))} · <b>{t.tag}</b></span>
             <button onClick={() => delTag(t.user_id)} className="text-red-600">ลบ</button>
           </p>
         ))}
