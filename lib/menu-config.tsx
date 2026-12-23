@@ -46,7 +46,7 @@ export const MENU_GROUPS: MenuGroup[] = [
       { name: "ตารางสอน", path: "/schedule", icon: <Calendar className={ic} />, status: "live" },
       { name: "แลกคาบ & สอนแทน", path: "/substitution", icon: <RefreshCw className={ic} />, status: "live" },
       { name: "PLC", path: "/plc", icon: <Users className={ic} />, status: "live" },
-      //{ name: "นิเทศการสอน", path: "/supervision", icon: <Settings className={ic} /> },
+      { name: "นิเทศการสอน", path: "/supervision", icon: <Settings className={ic} /> },
       { name: "คลังสื่อการสอน", path: "/media-library", icon: <FolderOpen className={ic} />, status: "live" },
     ],
   },

@@ -7,7 +7,7 @@ import { isEligible } from "../forms";
 const supabase: any = createClient();
 const KINDS: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3 ขึ้นไป" };
 const name = (u: any) => `${u?.title ?? ""}${u?.first_name ?? ""} ${u?.last_name ?? ""}`;
-const box = "rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm";
+const box = "rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"; 
 
 export default function SettingsPage() {
   const [users, setUsers] = useState<any[]>([]);
