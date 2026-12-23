@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { isEligible } from "../forms";
 
 const supabase: any = createClient();
-const KINDS: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3 ขึ้นไป", senior2: "ครู คศ.2" };
+const KINDS: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3 ขึ้นไป", senior2: "ครู คศ.2", senior1: "ครู คศ.1 (นิเทศ คศ.1/อัตราจ้าง)" };
 const name = (u: any) => `${u?.title ?? ""}${u?.first_name ?? ""} ${u?.last_name ?? ""}`;
 const box = "rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"; 
 
@@ -51,6 +51,7 @@ export default function SettingsPage() {
   const choices = people.filter(u => {
     const p = String(u.position ?? "");
     if (kind === "deputy") return u.role === "deputy_director" || p.includes("รองผู้อำนวยการ");
+    if (kind === "senior1") return /คศ\.?\s*1/.test(p);
     if (kind === "senior") return /คศ\.?\s*[345]/.test(p);
     return /คศ\.?\s*2/.test(p);
   });
@@ -79,7 +80,7 @@ export default function SettingsPage() {
           onChange={e => { setQ(e.target.value); setUid(choices.find(u => label(u) === e.target.value.trim())?.id ?? ""); }} />
         <datalist id="people">{choices.map(u => <option key={u.id} value={label(u)} />)}</datalist>
         <select className={box} value={kind} onChange={e => { setKind(e.target.value); setQ(""); setUid(""); }}>
-          {Object.entries(KINDS).filter(([k]) => k !== "head").map(([k, v]: any) => <option key={k} value={k}>{v}</option>)}
+          {Object.entries(KINDS).filter(([k]) => k !== "head" && (sc.isAdmin || k !== "senior1")).map(([k, v]: any) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select className={box} value={dep} onChange={e => setDep(e.target.value)}>
           <option value="">เลือกกลุ่มสาระ</option>
@@ -96,7 +97,7 @@ export default function SettingsPage() {
             {list.filter(v => v.department_id === d.id).map(v => (
               <p key={v.user_id} className="flex justify-between py-1">
                 <span>{label(users.find(u => u.id === v.user_id))} <span className="text-slate-400">· {KINDS[v.kind]}</span></span>
-                <button onClick={() => remove(v)} className="text-red-600">ลบ</button>
+                {(sc?.isAdmin || v.kind !== "senior1") && <button onClick={() => remove(v)} className="text-red-600">ลบ</button>}
               </p>
             ))}
           </section>
