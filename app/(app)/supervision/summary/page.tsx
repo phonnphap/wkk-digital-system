@@ -26,7 +26,7 @@ export default function SummaryPage() {
       const [all, scores, deps, me, users, evs] = res.map(r => r.data);
       const admin = ["admin", "director", "deputy_director"].includes(users.find((u: any) => u.id === me)?.role);
       const self = users.find((u: any) => u.id === me);
-      const head = self?.extra_roles?.includes("subject_dept_head") ? self.department_id : null;
+      const head = String(self?.extra_roles).includes("subject_dept_head") ? self.department_id : null;
       const sessions = all.filter((s: any) => admin || s.teacher_id === me
         || (head && s.department_id === head));
       setRows(sessions.map((s: any) => {

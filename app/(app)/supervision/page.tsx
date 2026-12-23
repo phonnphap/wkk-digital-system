@@ -112,7 +112,7 @@ export default function SupervisionPage() {
   }
 
   const isAdmin = ["admin", "director", "deputy_director"].includes(d.me.role);
-  const isHead = !!d.me.department_id && !!d.me.extra_roles?.includes("subject_dept_head");
+  const isHead = !!d.me.department_id && !!String(d.me.extra_roles).includes("subject_dept_head");
   const can = (dep: string) => isAdmin || (isHead && dep === d.me.department_id);
   const depName = (id: string) => { const x = d.deps.find((v: any) => v.id === id); return x?.name ?? x?.name_th ?? "—"; };
   const rows = d.sessions.filter((s: any) => (!isHead || can(s.department_id)) && (!filter || s.department_id === filter));
