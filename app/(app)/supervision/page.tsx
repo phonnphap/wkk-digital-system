@@ -129,7 +129,7 @@ export default function SupervisionPage() {
   function exportWord() {
     const t0 = (s: any) => String(s.time_text ?? "99:99").replace(".", ":");
     const sorted = [...rows].sort((a: any, b: any) => (a.supervise_date + t0(a)).localeCompare(b.supervise_date + t0(b)));
-    const KIND: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3+" };
+    const KIND: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3+", senior2: "ครู คศ.2" };
     const body = ([...new Set(sorted.map((s: any) => s.department_id))] as string[]).map(dep => `<h2>กลุ่มสาระ${depName(dep)}</h2>
       <table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%"><tr><th>ที่</th><th>วันที่</th><th>เวลา</th><th>ผู้รับการนิเทศ</th><th>ห้อง</th><th>รูปแบบ</th><th>ผู้นิเทศ</th></tr>
       ${sorted.filter((s: any) => s.department_id === dep).map((s: any, i: number) => `<tr><td>${i + 1}</td><td>${thDate(s.supervise_date)}</td><td>${s.time_text ?? "-"}</td><td>${name(user(s.teacher_id))}</td><td>${s.room ?? "-"}</td><td>${String(s.method ?? "").split(" | ").map(m => m.split(" (")[0]).join(", ") || "-"}</td><td>${d.links.filter((l: any) => l.session_id === s.id).map((l: any) => name(user(l.user_id))).join(", ") || "-"}</td></tr>`).join("")}</table>

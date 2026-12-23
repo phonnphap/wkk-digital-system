@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { isEligible } from "../forms";
 
 const supabase: any = createClient();
-const KINDS: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3 ขึ้นไป" };
+const KINDS: any = { deputy: "รองผู้อำนวยการ", head: "หัวหน้าหมวด", senior: "ครู คศ.3 ขึ้นไป", senior2: "ครู คศ.2" };
 const name = (u: any) => `${u?.title ?? ""}${u?.first_name ?? ""} ${u?.last_name ?? ""}`;
 const box = "rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"; 
 
@@ -20,7 +20,7 @@ export default function SettingsPage() {
   const [tq, setTq] = useState("");
   const [tag, setTag] = useState("");
   const [dep, setDep] = useState("");
-  const [kind, setKind] = useState("head");
+  const [kind, setKind] = useState("senior");
   const sc = useScope();
 
   const load = useCallback(async () => {
@@ -48,6 +48,12 @@ export default function SettingsPage() {
   }
 
   const people = users.filter(isEligible);
+  const choices = people.filter(u => {
+    const p = String(u.position ?? "");
+    if (kind === "deputy") return u.role === "deputy_director" || p.includes("รองผู้อำนวยการ");
+    if (kind === "senior") return /คศ\.?\s*[345]/.test(p);
+    return /คศ\.?\s*2/.test(p);
+  });
   const tagPeople = people.filter(u => sc?.can(u.department_id));
   const label = (u: any) => (u ? `${name(u).trim()} (${u.position ?? "-"})` : "—");
   const loadTags = useCallback(async () => { const { data } = await supabase.from("sv_tags").select("*"); setTags(data ?? []); }, []);
@@ -70,10 +76,10 @@ export default function SettingsPage() {
       <h1 className="text-xl font-black">ตั้งค่าผู้นิเทศ</h1>
       <div className="grid gap-2 rounded-2xl border bg-white p-4 sm:grid-cols-4">
         <input list="people" className={box} placeholder="พิมพ์ค้นหาชื่อ" value={q}
-          onChange={e => { setQ(e.target.value); setUid(people.find(u => label(u) === e.target.value.trim())?.id ?? ""); }} />
-        <datalist id="people">{people.map(u => <option key={u.id} value={label(u)} />)}</datalist>
-        <select className={box} value={kind} onChange={e => setKind(e.target.value)}>
-          {Object.entries(KINDS).map(([k, v]: any) => <option key={k} value={k}>{v}</option>)}
+          onChange={e => { setQ(e.target.value); setUid(choices.find(u => label(u) === e.target.value.trim())?.id ?? ""); }} />
+        <datalist id="people">{choices.map(u => <option key={u.id} value={label(u)} />)}</datalist>
+        <select className={box} value={kind} onChange={e => { setKind(e.target.value); setQ(""); setUid(""); }}>
+          {Object.entries(KINDS).filter(([k]) => k !== "head").map(([k, v]: any) => <option key={k} value={k}>{v}</option>)}
         </select>
         <select className={box} value={dep} onChange={e => setDep(e.target.value)}>
           <option value="">เลือกกลุ่มสาระ</option>
