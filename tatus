@@ -1,0 +1,13 @@
+[35mapp/(app)/supervision/page.tsx[m[36m:[m[32m115[m[36m:[m  const isHead = !!d.me.department_id && !!d.me.extra_roles?.includes("[1;31msubject_dept_head[m");
+[35mapp/(app)/supervision/scope.ts[m[36m:[m[32m15[m[36m:[m      const heads: string[] = u?.extra_roles?.includes("[1;31msubject_dept_head[m") && u.department_id ? [u.department_id] : [];
+[35mapp/(app)/supervision/summary/page.tsx[m[36m:[m[32m29[m[36m:[m      const head = self?.extra_roles?.includes("[1;31msubject_dept_head[m") ? self.department_id : null;
+[35mcomponents/reports/Vp2Report.tsx[m[36m:[m[32m241[m[36m:[m  // ★ debug: ดึงผู้ใช้ทุกคนที่มี role "[1;31msubject_dept_head[m" มาดูก่อน ไม่กรอง department_id
+[35mcomponents/reports/Vp2Report.tsx[m[36m:[m[32m252[m[36m:[m  // เช่น ["subject_teacher, [1;31msubject_dept_head[m"] แทนที่จะเป็น ["subject_teacher", "[1;31msubject_dept_head[m"]
+[35mcomponents/reports/Vp2Report.tsx[m[36m:[m[32m256[m[36m:[m      return roles.some((r: any) => typeof r === "string" && r.includes("[1;31msubject_dept_head[m"));
+[35mcomponents/reports/Vp7Report.tsx[m[36m:[m[32m274[m[36m:[m                    return roles.some((r: any) => typeof r === "string" && r.includes("[1;31msubject_dept_head[m"));
+[35mcomponents/reports/Vp8Report.tsx[m[36m:[m[32m211[m[36m:[m  headRole: "[1;31msubject_dept_head[m",       // ค่าใน users.extra_roles ของ หน.กลุ่มสาระ
+[35mcomponents/reports/Vp8Report.tsx[m[36m:[m[32m342[m[36m:[m                // 5) หน.กลุ่มสาระ = department_id เดียวกับครูรายวิชา + extra_roles มี [1;31msubject_dept_head[m
+[35mpatch-head.mjs[m[36m:[m[32m25[m[36m:[m     'const isAdmin = ["admin", "director", "deputy_director"].includes(d.me.role);\n  const isHead = !!d.me.department_id && !!d.me.extra_roles?.includes("[1;31msubject_dept_head[m");\n  const can = (dep: string) => isAdmin || (isHead && dep === d.me.department_id);'],
+[35mpatch-head.mjs[m[36m:[m[32m63[m[36m:[m     'const self = users.find((u: any) => u.id === me);\n      const head = self?.extra_roles?.includes("[1;31msubject_dept_head[m") ? self.department_id : null;\n      const sessions = all.filter('],
+[35mpatch-head.mjs[m[36m:[m[32m89[m[36m:[m      const heads: string[] = u?.extra_roles?.includes("[1;31msubject_dept_head[m") && u.department_id ? [u.department_id] : [];
+[35mpatch-head.mjs[m[36m:[m[32m101[m[36m:[m  if (text.includes("useScope") || text.includes("[1;31msubject_dept_head[m")) { missing.push(`${file}: เคยแก้แล้ว กรุณาคืนไฟล์เดิมก่อน`); continue; }
