@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useScope } from "../scope";
 import { createClient } from "@/lib/supabase/client";
 
 const supabase: any = createClient();
@@ -18,6 +19,7 @@ function parseDate(t: string) {
 export default function ImportPage() {
   const [users, setUsers] = useState<any[]>([]);
   const [rows, setRows] = useState<any[]>([]);
+  const sc = useScope();
   useEffect(() => { supabase.from("users").select("id,first_name,last_name,department_id").then(({ data }: any) => setUsers(data ?? [])); }, []);
 
   function parse(text: string) {
@@ -27,7 +29,7 @@ export default function ImportPage() {
       if (!n) return [];
       const t = c.findIndex(x => /\d{1,2}[.:]\d{2}/.test(x));
       const u = users.find(u => key(`${u.first_name}${u.last_name}`) === key(n));
-      return [{ name: n, teacher_id: u?.department_id ? u.id : null, date: parseDate(c.find(x => parseDate(x)) ?? ""),
+      return [{ name: n, teacher_id: u?.department_id && sc?.can(u.department_id) ? u.id : null, date: parseDate(c.find(x => parseDate(x)) ?? ""),
         time: t < 0 ? "" : c[t], room: t < 0 ? "" : c[t + 1] ?? "", method: t < 0 ? "" : c[t + 2] ?? "" }];
     }));
   }
@@ -40,6 +42,9 @@ export default function ImportPage() {
     setRows([]);
   }
 
+  if (!sc) return <p className="p-4">กำลังโหลด...</p>;
+  if (!sc.canView) return <p className="p-4">ไม่มีสิทธิ์เข้าหน้านี้</p>;
+
   return (
     <main className="mx-auto max-w-5xl space-y-4 p-4 text-sm">
       <Link href="/supervision" className="text-blue-600">← กลับ</Link>
@@ -48,7 +53,7 @@ export default function ImportPage() {
       <table className="w-full bg-white text-left">
         <tbody>{rows.map((r, i) => (
           <tr key={i} className="border-t">
-            <td className="p-2">{r.name}{!r.teacher_id && <p className="text-red-600">ไม่พบชื่อ หรือไม่มีกลุ่มสาระ</p>}</td>
+            <td className="p-2">{r.name}{!r.teacher_id && <p className="text-red-600">ไม่พบชื่อ ไม่มีกลุ่มสาระ หรืออยู่นอกกลุ่มของคุณ</p>}</td>
             <td className="p-2"><input type="date" value={r.date} onChange={e => setRows(rows.map((x, j) => j === i ? { ...x, date: e.target.value } : x))} />
               {r.date < new Date().toISOString().slice(0, 10) && <p className="text-amber-600">ตรวจวันที่</p>}</td>
             <td className="p-2">{r.time}</td><td className="p-2">{r.room}</td><td className="p-2">{r.method}</td>

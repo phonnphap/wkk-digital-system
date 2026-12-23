@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useScope } from "../scope";
 import { createClient } from "@/lib/supabase/client";
 import { isEligible } from "../forms";
 
@@ -20,10 +21,11 @@ export default function SettingsPage() {
   const [tag, setTag] = useState("");
   const [dep, setDep] = useState("");
   const [kind, setKind] = useState("head");
+  const sc = useScope();
 
   const load = useCallback(async () => {
     const [u, d, e] = await Promise.all([
-      supabase.from("users").select("id,title,first_name,last_name,position,role").order("first_name"),
+      supabase.from("users").select("id,title,first_name,last_name,position,role,department_id").order("first_name"),
       supabase.from("departments").select("*"),
       supabase.from("sv_evaluators").select("*"),
     ]);
@@ -46,17 +48,21 @@ export default function SettingsPage() {
   }
 
   const people = users.filter(isEligible);
+  const tagPeople = people.filter(u => sc?.can(u.department_id));
   const label = (u: any) => (u ? `${name(u).trim()} (${u.position ?? "-"})` : "—");
   const loadTags = useCallback(async () => { const { data } = await supabase.from("sv_tags").select("*"); setTags(data ?? []); }, []);
   useEffect(() => { loadTags(); }, [loadTags]);
   async function addTag() {
-    const u = people.find(x => label(x) === tq.trim());
+    const u = tagPeople.find(x => label(x) === tq.trim());
     if (!u || !tag.trim()) return alert("เลือกชื่อและกรอกกลุ่มพิเศษ");
     const { error } = await supabase.from("sv_tags").upsert({ user_id: u.id, tag: tag.trim() });
     if (error) return alert(error.message);
     setTq(""); setTag(""); loadTags();
   }
   async function delTag(id: string) { await supabase.from("sv_tags").delete().eq("user_id", id); loadTags(); }
+
+  if (!sc) return <p className="p-4">กำลังโหลด...</p>;
+  if (!sc.canView) return <p className="p-4">ไม่มีสิทธิ์เข้าหน้านี้</p>;
 
   return (
     <main className="mx-auto max-w-4xl space-y-4 p-4 text-sm">
@@ -71,13 +77,13 @@ export default function SettingsPage() {
         </select>
         <select className={box} value={dep} onChange={e => setDep(e.target.value)}>
           <option value="">เลือกกลุ่มสาระ</option>
-          <option value="all">ทุกกลุ่มสาระ</option>
-          {deps.map(d => <option key={d.id} value={d.id}>{d.name ?? d.name_th}</option>)}
+          {sc.isAdmin && <option value="all">ทุกกลุ่มสาระ</option>}
+          {deps.filter(d => sc.can(d.id)).map(d => <option key={d.id} value={d.id}>{d.name ?? d.name_th}</option>)}
         </select>
         <button disabled={!uid || !dep} onClick={add} className="rounded-xl bg-blue-600 font-bold text-white disabled:opacity-40">เพิ่ม</button>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        {deps.map(d => (
+        {deps.filter(d => sc.can(d.id)).map(d => (
           <section key={d.id} className="rounded-2xl border bg-white p-4">
             <h2 className="mb-2 font-black">{d.name ?? d.name_th}</h2>
             {!list.some(v => v.department_id === d.id) && <p className="text-amber-600">ยังไม่มีผู้นิเทศ</p>}
@@ -94,11 +100,12 @@ export default function SettingsPage() {
         <h2 className="mb-1 font-black">กลุ่มพิเศษ (ล็อกผู้นิเทศเฉพาะกลุ่ม)</h2>
         <p className="mb-2 text-slate-500">ครูที่มีป้ายกลุ่ม เช่น คอมพิวเตอร์ นาฏศิลป์ ดนตรี จะถูกจัดให้ผู้นิเทศที่มีป้ายเดียวกันเท่านั้น (ติดป้ายให้ผู้นิเทศด้วย)</p>
         <div className="grid gap-2 sm:grid-cols-3">
-          <input list="people" className={box} placeholder="ค้นหาชื่อ" value={tq} onChange={e => setTq(e.target.value)} />
+          <datalist id="tagpeople">{tagPeople.map(u => <option key={u.id} value={label(u)} />)}</datalist>
+          <input list="tagpeople" className={box} placeholder="ค้นหาชื่อ" value={tq} onChange={e => setTq(e.target.value)} />
           <input className={box} placeholder="กลุ่ม เช่น คอมพิวเตอร์" value={tag} onChange={e => setTag(e.target.value)} />
           <button onClick={addTag} className="rounded-xl bg-blue-600 font-bold text-white">บันทึก</button>
         </div>
-        {tags.map(t => (
+        {tags.filter(t => tagPeople.some(u => u.id === t.user_id)).map(t => (
           <p key={t.user_id} className="flex justify-between py-1">
             <span>{label(users.find(u => u.id === t.user_id))} · <b>{t.tag}</b></span>
             <button onClick={() => delTag(t.user_id)} className="text-red-600">ลบ</button>

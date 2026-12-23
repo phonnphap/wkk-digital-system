@@ -1,7 +1,18 @@
 // วางไว้โฟลเดอร์หลักของโปรเจกต์ แล้วรัน: node patch-head.mjs
 import fs from "node:fs";
 
-const root = fs.existsSync("src/app/supervision") ? "src/app/supervision" : "app/supervision";
+const found = [];
+(function walk(dir) {
+  if (fs.existsSync(`${dir}/assign/page.tsx`) && fs.existsSync(`${dir}/page.tsx`)) found.push(dir);
+  for (const e of fs.readdirSync(dir, { withFileTypes: true }))
+    if (e.isDirectory() && !["node_modules", ".next", ".git"].includes(e.name)) walk(`${dir}/${e.name}`);
+})(".");
+if (found.length !== 1) {
+  console.log(found.length ? "พบหลายโฟลเดอร์:\n" + found.join("\n") : "ไม่พบโฟลเดอร์ supervision ในโปรเจกต์นี้");
+  process.exit(1);
+}
+const root = found[0];
+console.log("พบโฟลเดอร์", root);
 const HOOK = 'import { useScope } from "../scope";\n';
 const addImport = ['import Link from "next/link";\n', 'import Link from "next/link";\n' + HOOK];
 const guard = 'if (!sc) return <p className="p-4">กำลังโหลด...</p>;\n  if (!sc.canView) return <p className="p-4">ไม่มีสิทธิ์เข้าหน้านี้</p>;';

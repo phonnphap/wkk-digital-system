@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useScope } from "../scope";
 import { createClient } from "@/lib/supabase/client";
 
 const supabase: any = createClient();
@@ -14,6 +15,8 @@ export default function AssignPage() {
   const [mode, setMode] = useState<"ev" | "se">("se");
   const [n, setN] = useState(1);
   const [cand, setCand] = useState<any[]>([]);
+  const sc = useScope();
+  useEffect(() => { if (sc && !sc.isAdmin && sc.heads[0]) setDep(sc.heads[0]); }, [sc]);
 
   const load = useCallback(async () => {
     const res = await Promise.all([
@@ -32,6 +35,8 @@ export default function AssignPage() {
   useEffect(() => { load(); }, [load]);
 
   if (!d) return <p className="p-4">กำลังโหลด...</p>;
+  if (!sc) return <p className="p-4">กำลังโหลด...</p>;
+  if (!sc.canView) return <p className="p-4">ไม่มีสิทธิ์เข้าหน้านี้</p>;
   const user = (id: string) => d.users.find((u: any) => u.id === id);
   const evs = d.evs.filter((v: any) => v.department_id === dep);
   const sessions = d.sessions.filter((s: any) => s.department_id === dep);
@@ -56,7 +61,7 @@ export default function AssignPage() {
       <div className="flex flex-wrap items-center gap-2">
         <select className={box} value={dep} onChange={e => { setDep(e.target.value); setWho(""); }}>
           <option value="">เลือกกลุ่มสาระ</option>
-          {d.deps.map((x: any) => <option key={x.id} value={x.id}>{x.name ?? x.name_th}</option>)}
+          {d.deps.filter((x: any) => sc.can(x.id)).map((x: any) => <option key={x.id} value={x.id}>{x.name ?? x.name_th}</option>)}
         </select>
         <label>ผู้นิเทศต่อครู 1 คน <input type="number" min={1} max={3} value={n} onChange={e => setN(Number(e.target.value))} className={box + " w-20"} /></label>
         <button disabled={!dep} onClick={auto} className="rounded-xl bg-blue-600 px-4 py-2 font-bold text-white disabled:opacity-40">จัดอัตโนมัติ</button>

@@ -18,15 +18,17 @@ export default function SummaryPage() {
         supabase.from("sv_scores").select("*"),
         supabase.from("departments").select("*"),
         supabase.rpc("sv_me"),
-        supabase.from("users").select("id,role"),
+        supabase.from("users").select("id,role,extra_roles,department_id"),
         supabase.from("sv_evaluators").select("*"),
       ]);
       const bad = res.find(r => r.error);
       if (bad) return setError(bad.error.message);
       const [all, scores, deps, me, users, evs] = res.map(r => r.data);
       const admin = ["admin", "director", "deputy_director"].includes(users.find((u: any) => u.id === me)?.role);
+      const self = users.find((u: any) => u.id === me);
+      const head = self?.extra_roles?.includes("subject_dept_head") ? self.department_id : null;
       const sessions = all.filter((s: any) => admin || s.teacher_id === me
-        || evs.some((v: any) => v.user_id === me && v.kind === "head" && v.department_id === s.department_id));
+        || (head && s.department_id === head));
       setRows(sessions.map((s: any) => {
         const mine = scores.filter((c: any) => c.session_id === s.id);
         // แต่ละด้าน: หาระดับของผู้นิเทศแต่ละคน แล้วเฉลี่ย (ปัดลง)

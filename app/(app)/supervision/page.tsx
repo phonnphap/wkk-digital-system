@@ -33,7 +33,7 @@ export default function SupervisionPage() {
   const load = useCallback(async () => {
     const { data: auth } = await supabase.auth.getUser();
     const res = await Promise.all([
-      supabase.from("users").select("id,auth_id,email,role,title,first_name,last_name,position,department_id"),
+      supabase.from("users").select("id,auth_id,email,role,title,first_name,last_name,position,department_id,extra_roles"),
       supabase.from("departments").select("*"),
       supabase.from("time_slots").select("*"),
       supabase.from("sv_evaluators").select("*"),
@@ -112,15 +112,16 @@ export default function SupervisionPage() {
   }
 
   const isAdmin = ["admin", "director", "deputy_director"].includes(d.me.role);
+  const isHead = !!d.me.department_id && !!d.me.extra_roles?.includes("subject_dept_head");
+  const can = (dep: string) => isAdmin || (isHead && dep === d.me.department_id);
   const depName = (id: string) => { const x = d.deps.find((v: any) => v.id === id); return x?.name ?? x?.name_th ?? "—"; };
-  const rows = d.sessions.filter((s: any) => !filter || s.department_id === filter);
+  const rows = d.sessions.filter((s: any) => (!isHead || can(s.department_id)) && (!filter || s.department_id === filter));
   const target = user(teacher || d.me.id);
   const myEvals = d.evs.filter((v: any) => v.department_id === target?.department_id && v.user_id !== target?.id);
   // คนที่ลงเกินโควตาของหมวดในวันเดียวกัน (ลงทีหลัง = ต้องเลื่อน)
   const over = d.sessions.filter((s: any) => d.sessions.filter((x: any) => x.department_id === s.department_id
     && x.supervise_date === s.supervise_date && x.seq < s.seq).length >= d.max);
-  const isHead = d.evs.some((v: any) => v.user_id === d.me.id && v.kind === "head");
-  const alerts = over.filter((s: any) => isAdmin || s.teacher_id === d.me.id || (isHead && s.department_id === d.me.department_id));
+  const alerts = over.filter((s: any) => can(s.department_id) || s.teacher_id === d.me.id);
   const today = new Date().toLocaleDateString("sv-SE");
   const toWatch = d.sessions.filter((s: any) => s.supervise_date >= today && d.links.some((l: any) => l.session_id === s.id && l.user_id === d.me.id));
   const daysTo = (x: string) => Math.round((new Date(x + "T00:00:00").getTime() - new Date(today + "T00:00:00").getTime()) / 86400000);
@@ -177,16 +178,16 @@ export default function SupervisionPage() {
           <button onClick={exportWord} className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25">ส่งออก Word</button>
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/evaluate">แบบประเมิน</a>
           <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/summary">สรุปคะแนน</a>
-          {(isAdmin || d.evs.some((v: any) => v.user_id === d.me.id && v.kind === "head")) && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/assign">จัดผู้นิเทศ</a>}
-          {isAdmin && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/settings">ตั้งค่าผู้นิเทศ</a>}
-          {isAdmin && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/import">นำเข้าจากชีต</a>}
+          {(isAdmin || isHead) && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/assign">จัดผู้นิเทศ</a>}
+          {(isAdmin || isHead) && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/settings">ตั้งค่าผู้นิเทศ</a>}
+          {(isAdmin || isHead) && <a className="rounded-xl bg-white/15 px-4 py-2 hover:bg-white/25" href="/supervision/import">นำเข้าจากชีต</a>}
         </nav>
       </header>
 
       {alerts.length > 0 && (
         <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
           <b>⚠️ ต้องเลื่อนวันนิเทศ (หมวดเต็ม {d.max} คน/วัน)</b>
-          {alerts.map((s: any) => <p key={s.id}>{name(user(s.teacher_id))} · {thDate(s.supervise_date)}{(isAdmin || s.teacher_id === d.me.id) && <button className="ml-2 underline" onClick={() => edit(s)}>เปลี่ยนวัน</button>}</p>)}
+          {alerts.map((s: any) => <p key={s.id}>{name(user(s.teacher_id))} · {thDate(s.supervise_date)}{(can(s.department_id) || s.teacher_id === d.me.id) && <button className="ml-2 underline" onClick={() => edit(s)}>เปลี่ยนวัน</button>}</p>)}
         </div>
       )}
       {toWatch.length > 0 && (
@@ -262,8 +263,8 @@ export default function SupervisionPage() {
                 return (
                   <tr key={s.id} className={`border-t border-slate-100 align-top ${mine ? "bg-blue-50/60" : ""}`}>
                     <td className="px-4 py-3 whitespace-nowrap"><b>{thDate(s.supervise_date)}</b>{over.includes(s) && <span className="ml-1 text-xs font-bold text-red-600">ต้องเลื่อน</span>}<p className="text-xs text-slate-500">{s.time_text || (s.time_slot_id ? slotName(s.time_slot_id) : "ยังไม่เลือกคาบ")}</p>
-                      {(isAdmin || mine) && <button className="mr-2 text-xs text-blue-600 underline" onClick={() => edit(s)}>แก้ไข</button>}
-                      {isAdmin && <button className="text-xs text-red-600 underline" onClick={() => cancel(s.id)}>ยกเลิก</button>}</td>
+                      {(can(s.department_id) || mine) && <button className="mr-2 text-xs text-blue-600 underline" onClick={() => edit(s)}>แก้ไข</button>}
+                      {can(s.department_id) && <button className="text-xs text-red-600 underline" onClick={() => cancel(s.id)}>ยกเลิก</button>}</td>
                     <td className="px-4 py-3"><b>{name(user(s.teacher_id))}</b><p className="text-xs text-slate-500">{user(s.teacher_id)?.position ?? "-"} · {depName(s.department_id)}</p></td>
                     <td className="px-4 py-3">{s.room || "—"}<p className="text-xs text-indigo-600">{String(s.method ?? "").split(" | ").map(m => m.split(" (")[0]).join(", ")}</p></td>
                     <td className="px-4 py-3">{ids.map((i: string) => <p key={i}>{name(user(i))} <span className="text-xs text-slate-400">{user(i)?.position}</span></p>)}</td>
@@ -272,7 +273,7 @@ export default function SupervisionPage() {
                         ? <a className="block font-bold text-emerald-600 underline" target="_blank" href={`/api/onedrive-file?account=${ACCOUNT}&itemId=${s.plan_item_id}`}>ดูแผน</a>
                         : <span className="block text-xs font-bold text-amber-600">ยังไม่ส่ง</span>}
                       {mine && fileInput(s, "plan")}
-                      {(isAdmin || mine || ids.includes(d.me.id) || (isHead && s.department_id === d.me.department_id)) && <button className="block text-xs text-blue-600 underline" onClick={() => { setTalk(s.id); setText(""); }}>ความเห็น ({notes(s.id).length})</button>}
+                      {(can(s.department_id) || mine || ids.includes(d.me.id)) && <button className="block text-xs text-blue-600 underline" onClick={() => { setTalk(s.id); setText(""); }}>ความเห็น ({notes(s.id).length})</button>}
                     </td>
                     <td className="px-4 py-3 space-y-1"><div className="flex max-w-40 flex-wrap gap-1">{s.photos.map((id: string) => <span key={id} className="relative">
                       <a href={fileUrl(id)} target="_blank"><img src={fileUrl(id)} alt="" loading="lazy" className="h-12 w-12 rounded object-cover" /></a>
@@ -289,9 +290,9 @@ export default function SupervisionPage() {
       {(isAdmin || d.me.department_id) && (
         <section id="sv-form" className={card + " grid gap-3 p-5 sm:grid-cols-2"}>
           <h2 className="font-black text-slate-800 sm:col-span-2">{editId ? "แก้ไขรายการนิเทศ" : "เพิ่มรายการนิเทศ"}</h2>
-          {isAdmin && <select className={box + " sm:col-span-2"} disabled={!!editId} value={teacher} onChange={e => { setTeacher(e.target.value); setEvals([]); }}>
+          {(isAdmin || isHead) && <select className={box + " sm:col-span-2"} disabled={!!editId} value={teacher} onChange={e => { setTeacher(e.target.value); setEvals([]); }}>
             <option value="">เลือกครูผู้รับการนิเทศ</option>
-            {d.users.filter((u: any) => u.department_id && isEligible(u)).map((u: any) => <option key={u.id} value={u.id}>{name(u)} · {depName(u.department_id)}</option>)}
+            {d.users.filter((u: any) => u.department_id && can(u.department_id) && isEligible(u)).map((u: any) => <option key={u.id} value={u.id}>{name(u)} · {depName(u.department_id)}</option>)}
           </select>}
           <input type="date" className={box} value={date} onChange={e => setDate(e.target.value)} />
           <select className={box} value={slot} onChange={e => { setSlot(e.target.value); const x = periods.find(q => q.slot_id === e.target.value); if (x) setRoom(x.room); }}>
