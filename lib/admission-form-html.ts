@@ -1,4 +1,4 @@
-// 📁 วางที่: lib/admission-form-html.ts  [ใหม่]
+// 📁 วางที่: lib/admission-form-html.ts  [ทับของเดิม]
 import { LEVELS, SCHOOL, docsFor, ctxOf, type Level, type Program } from "@/lib/admission-config";
 
 const esc = (s: any) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
@@ -109,6 +109,6 @@ ${isMepM1 ? `
 <div class="row" style="margin-top:3px">หลักฐานการสมัคร ${box(false)} ถูกต้องครบถ้วน</div>
 <div style="text-align:right;margin-right:18mm;line-height:1.8">ลงชื่อ${dots("", 190)}ผู้ตรวจหลักฐาน<br>(${dots("", 190)})<br>เจ้าหน้าที่รับสมัคร</div>
 </div>
-<div class="small" style="margin-top:6px;text-align:center">พิมพ์จากระบบรับสมัครนักเรียนออนไลน์ ${esc(now)} · ผลตรวจสิทธิ์: สมัครแบบ${a.zone === "in" ? "ในเขต" : "นอกเขต"}พื้นที่บริการ</div>
+<div class="small" style="margin-top:6px;text-align:center">พิมพ์จากระบบรับสมัครนักเรียนออนไลน์ ${esc(now)} · ผลตรวจสิทธิ์: สมัครแบบ${a.zone === "in" ? "ในเขต" : "นอกเขต"}พื้นที่บริการ${a.pdpa_accepted_at ? ` · ผู้ปกครองยินยอมตามประกาศความเป็นส่วนตัว (PDPA) เวอร์ชัน ${esc(a.pdpa_version)} เมื่อ ${esc(new Date(a.pdpa_accepted_at).toLocaleString("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }))}` : ""}</div>
 </div></body></html>`;
 }

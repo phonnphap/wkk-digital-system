@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import {
-  LEVELS, PROGRAMS, ZONES, STATUS, RESULT, LEVEL_PROGRAMS, TALENTS, SCHOOL, docsFor, ctxOf,
+  LEVELS, PROGRAMS, ZONES, STATUS, RESULT, LEVEL_PROGRAMS, TALENTS, SCHOOL, PDPA_POINTS, PDPA_VERSION, PDPA_CONTACT, docsFor, ctxOf,
   type Level, type Program, type Zone,
 } from "@/lib/admission-config";
 import {
@@ -347,6 +347,9 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
   useEffect(() => {
     sb.from("admission_rounds").select("*").then(({ data }: any) => setRounds(data ?? []));
     sb.from("admission_zone_areas").select("province,amphoe,district,village_nos").then(({ data }: any) => setAreas(data ?? []));
+    const q = new URLSearchParams(window.location.search);
+    const l = q.get("level") as Level | null, p = q.get("program") as Program | null;
+    if (l && l in LEVELS) { setLevel(l); setProgram(p && LEVEL_PROGRAMS[l].includes(p) ? p : LEVEL_PROGRAMS[l][0]); }
   }, []);
 
   const roundOf = (l: Level, p: Program) => rounds.filter((r) => r.level === l && r.program === p).sort((a, b) => b.academic_year - a.academic_year)[0];
@@ -376,6 +379,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
   const fe = f.father_status !== "unknown" ? parentNameProblem(f.father_name ?? "", "father") : null;
   const me = f.mother_status !== "unknown" ? parentNameProblem(f.mother_name ?? "", "mother") : null;
   const ge = gIs === "other" ? parentNameProblem(f.guardian_name ?? "", "guardian") : null;
+  const emailBad = !!f.contact_email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.contact_email.trim());
 
   // ที่อยู่ + ตัดสินในเขต/นอกเขตอัตโนมัติ
   const ourFlag = f.from_our_school === "1";
@@ -398,6 +402,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
   if (ge) problems.push(`ชื่อผู้ปกครอง: ${ge}`);
   if (addrFilled && !addrOk) problems.push("ที่อยู่ ตำบล/อำเภอ/จังหวัด ต้องเลือกจากรายการที่ระบบแนะนำ");
   if (zd && zd.zone === null) problems.push(zd.reasons[0]);
+  if (emailBad) problems.push("รูปแบบอีเมลไม่ถูกต้อง");
   if (!open(level, program)) problems.push("ห้อง/แผนนี้ยังไม่เปิดรับสมัคร");
 
   const T = (k: string, label: string, o: { req?: boolean; type?: string; span?: string; attrs?: any; hint?: React.ReactNode; st?: "ok" | "bad" | "warn" } = {}) => (
@@ -426,7 +431,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
             {Object.entries(PARENT_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         {st !== "unknown" && T(`${role}_name`, `ชื่อ-สกุล${label} (ระบุคำนำหน้า)`, { req: true, span: st === "alive" ? "" : "sm:col-span-2", st: e ? "bad" : f[`${role}_name`] ? "ok" : undefined, hint: e ? <Hint kind="bad" t={e} /> : undefined })}
         {st === "alive" && T(`${role}_occ`, `อาชีพ${label}`)}
-        {st === "alive" && T(`${role}_phone`, `เบอร์โทรศัพท์${label}`, { attrs: { maxLength: 10, inputMode: "tel" } })}
+        {st === "alive" && T(`${role}_phone`, `โทร${label}`, { attrs: { maxLength: 10, inputMode: "tel" } })}
         {st === "dead" && <p className="sm:col-span-3 text-xs font-bold text-orange-600">ต้องแนบสำเนามรณบัตรของ{label}ในขั้นตอนอัปโหลดเอกสาร</p>}
         {st === "lost" && <p className="sm:col-span-3 text-xs font-bold text-orange-600">ต้องแนบทะเบียนราษฎร์/ทะเบียนบ้านที่แสดงว่า{label}ติดต่อไม่ได้-ทอดทิ้ง ในขั้นตอนอัปโหลดเอกสาร</p>}
       </div>
@@ -439,18 +444,21 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
       ["village_no", "หมู่ที่ (ไม่มีใส่ -)"], ["district", "ตำบล"], ["amphoe", "อำเภอ"], ["province", "จังหวัด"], ["zipcode", "รหัสไปรษณีย์"]];
     if (f.father_status !== "unknown") need.push(["father_name", "ชื่อบิดา"]);
     if (f.mother_status !== "unknown") need.push(["mother_name", "ชื่อมารดา"]);
-    if (gIs === "other") need.push(["guardian_name", "ชื่อผู้ปกครอง"], ["guardian_phone", "เบอร์โทรผู้ปกครอง"], ["guardian_rel", "ความเกี่ยวข้องกับนักเรียน"]);
+    if (gIs === "other") need.push(["guardian_name", "ชื่อผู้ปกครอง"], ["guardian_phone", "เบอร์ผู้ปกครอง"], ["guardian_rel", "ความเกี่ยวข้องกับนักเรียน"]);
     else need.push([`${gIs}_phone`, gIs === "father" ? "เบอร์โทรบิดา (บิดาเป็นผู้ปกครอง)" : "เบอร์โทรมารดา (มารดาเป็นผู้ปกครอง)"]);
     if (program === "talent") need.push(["talent_type", "ประเภทความสามารถพิเศษ"]);
     if (isMepM1) need.push(["marital", "สถานะของบิดามารดา/ผู้ปกครอง"]);
     const miss = need.find(([k]) => !f[k]?.trim());
     if (miss) return setErr(`กรุณากรอก “${miss[1]}”`);
+    if (!f.contact_email?.trim() && !f.line_id?.trim()) return setErr("กรอกอีเมล หรือ LINE ID ของผู้ปกครองอย่างน้อย 1 อย่าง");
+    if (f.pdpa !== "1") return setErr("กรุณาติ๊กยอมรับประกาศความเป็นส่วนตัว (PDPA)");
     if (isMepM1 && (f.support_ready !== "1" || f.care_ready !== "1")) return setErr("ห้อง MEP: ต้องติ๊กรับรองทั้ง 2 ข้อของผู้ปกครอง (พร้อมสนับสนุนค่าใช้จ่าย / มีเวลาดูแลนักเรียน)");
     if (!/^0\d{9}$/.test(f.student_phone) || !/^0\d{9}$/.test(G.phone ?? "")) return setErr("เบอร์โทรต้องเป็นตัวเลข 10 หลักขึ้นต้นด้วย 0");
     if (!zd?.zone) return setErr("ระบบยังตัดสินสิทธิ์ในเขต/นอกเขตไม่ได้ กรุณากรอกที่อยู่และข้อมูลทะเบียนบ้านให้ครบ");
     setBusy(true); setErr("");
     const r = await post("/api/admission/apply", {
       level, program, ...f,
+      contact_email: f.contact_email, line_id: f.line_id, pdpa: f.pdpa === "1",
       talent_type: f.talent_type, from_our_school: ourFlag, house_since: f.house_since,
       address: Object.fromEntries(["house_no", "village_no", "village", "road", "alley", "district", "amphoe", "province", "zipcode"].map((k) => [k, f[k] ?? ""])),
       father: { name: f.father_name, occupation: f.father_occ, phone: f.father_phone, status: f.father_status },
@@ -522,7 +530,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
             {ageInfo && <Hint kind="ok" t={`✅ ${ageInfo}`} />}</label>
           <label className="block text-sm font-bold text-slate-600">เพศ<b className="text-red-500"> *</b>
             <select className={`${inp} ${bc(pre.error ? "bad" : undefined)}`} value={f.sex ?? ""} onChange={(e) => set("sex", e.target.value)}><option value="">เลือก...</option><option>ชาย</option><option>หญิง</option></select></label>
-          {T("student_phone", "เบอร์โทรนักเรียน", { req: true, attrs: { maxLength: 10, inputMode: "tel", placeholder: "0xxxxxxxxx" } })}
+          {T("student_phone", "โทรศัพท์นักเรียน", { req: true, attrs: { maxLength: 10, inputMode: "tel", placeholder: "0xxxxxxxxx" } })}
           {T("race", "เชื้อชาติ")}{T("nationality", "สัญชาติ")}{T("religion", "ศาสนา")}
         </div>
 
@@ -585,7 +593,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
               : <div className="grid sm:grid-cols-3 gap-3">
                 {T("guardian_name", "ชื่อ-สกุลผู้ปกครอง (ระบุคำนำหน้า)", { req: true, st: ge ? "bad" : f.guardian_name ? "ok" : undefined, hint: ge ? <Hint kind="bad" t={ge} /> : <Hint kind="info" t="เช่น นายสมชาย ใจดี / นางสมหญิง ใจดี / ร.ต.อ.สมศักดิ์ ใจดี" /> })}
                 {T("guardian_occ", "อาชีพผู้ปกครอง")}
-                {T("guardian_phone", "เบอร์โทรผู้ปกครอง", { req: true, attrs: { maxLength: 10, inputMode: "tel" } })}
+                {T("guardian_phone", "โทรผู้ปกครอง", { req: true, attrs: { maxLength: 10, inputMode: "tel" } })}
                 {T("guardian_rel", "ความเกี่ยวข้องกับนักเรียน (โปรดระบุ)", { req: true })}
                 <p className="sm:col-span-3 text-xs font-bold text-orange-600">ต้องแนบสำเนาทะเบียนบ้านและบัตรประชาชนของผู้ปกครองในขั้นตอนอัปโหลดเอกสาร</p>
               </div>}
@@ -606,6 +614,28 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
         )}
       </div>
 
+      <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        <h3 className="font-black text-slate-800">📬 ช่องทางแจ้งเตือนผู้ปกครอง</h3>
+        <div className="grid sm:grid-cols-2 gap-3">
+          {T("contact_email", "อีเมลผู้ปกครอง", { type: "email", attrs: { placeholder: "name@example.com", autoComplete: "email" }, st: emailBad ? "bad" : undefined, hint: emailBad ? <Hint kind="bad" t="รูปแบบอีเมลไม่ถูกต้อง" /> : undefined })}
+          {T("line_id", "LINE ID ผู้ปกครอง", { attrs: { placeholder: "เช่น @somchai" } })}
+        </div>
+        <p className="text-xs font-bold text-slate-500 leading-relaxed">กรอกอย่างน้อย 1 อย่าง · <b>อีเมล</b>: ระบบส่งแจ้งเตือนอัตโนมัติเมื่อรับใบสมัคร เมื่อเอกสารต้องแก้ไข และเมื่อตรวจเสร็จ (ตรวจในโฟลเดอร์ Junk/สแปมด้วย) · <b>LINE ID</b>: ให้เจ้าหน้าที่ติดต่อกลับ ระบบไม่ส่งข้อความ LINE อัตโนมัติ</p>
+      </div>
+
+      <div className="bg-white border-2 border-slate-200 rounded-2xl p-5 space-y-3">
+        <h3 className="font-black text-slate-800">🔒 ประกาศความเป็นส่วนตัว (PDPA)</h3>
+        <details className="bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-xs text-slate-600 font-medium">
+          <summary className="cursor-pointer font-black text-slate-700">อ่านรายละเอียดการเก็บและใช้ข้อมูล</summary>
+          <ul className="list-disc pl-5 mt-2 space-y-1.5 leading-relaxed">{PDPA_POINTS.map((t, i) => <li key={i}>{t}</li>)}<li>ติดต่อ: {PDPA_CONTACT}</li></ul>
+        </details>
+        <label className="flex items-start gap-2.5 text-sm font-bold text-slate-700 cursor-pointer">
+          <input type="checkbox" className="mt-1 w-5 h-5 accent-blue-600" checked={f.pdpa === "1"} onChange={(e) => set("pdpa", e.target.checked ? "1" : "")} />
+          <span>ข้าพเจ้าในฐานะผู้ปกครองได้อ่านและยอมรับประกาศความเป็นส่วนตัวข้างต้น และยินยอมให้โรงเรียนเก็บ ใช้ ข้อมูลของข้าพเจ้าและของนักเรียน (ผู้เยาว์) เพื่อวัตถุประสงค์ในการรับสมัครนักเรียน <b className="text-red-500">*</b></span>
+        </label>
+        {f.pdpa !== "1" && <p className="text-xs font-bold text-amber-600">ต้องติ๊กยอมรับก่อนจึงจะส่งใบสมัครได้ (เวอร์ชันข้อความ {PDPA_VERSION})</p>}
+      </div>
+
       {problems.length > 0 && (
         <div className="bg-red-50 border-2 border-red-200 rounded-xl px-4 py-3">
           <p className="text-sm font-black text-red-700 mb-1">ยังส่งใบสมัครไม่ได้ เพราะ:</p>
@@ -613,7 +643,7 @@ function Apply({ onDone }: { onDone: (idcard: string, birthdate: string, appNo: 
         </div>
       )}
       {err && <p className="text-sm font-black text-red-600 bg-red-50 border-2 border-red-200 rounded-xl px-4 py-3">{err}</p>}
-      <button onClick={submit} disabled={busy || problems.length > 0} className="w-full py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-base shadow-lg disabled:opacity-50">
+      <button onClick={submit} disabled={busy || problems.length > 0 || f.pdpa !== "1"} className="w-full py-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-black text-base shadow-lg disabled:opacity-50">
         {busy ? "กำลังบันทึก..." : "บันทึกใบสมัครและไปอัปโหลดเอกสาร"}</button>
     </div>
   );

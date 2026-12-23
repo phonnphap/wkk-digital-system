@@ -1,7 +1,8 @@
 // 📁 วางที่: app/api/admission/apply/route.ts  [ทับของเดิม]
 import { NextResponse } from "next/server";
 import { db, limited, clientIp } from "@/lib/admission-server";
-import { LEVELS, PROGRAMS, LEVEL_PROGRAMS, TALENTS, type Level, type Program } from "@/lib/admission-config";
+import { LEVELS, PROGRAMS, LEVEL_PROGRAMS, TALENTS, PDPA_VERSION, type Level, type Program } from "@/lib/admission-config";
+import { sendAdmissionEmail } from "@/lib/admission-notify";
 import {
   validThaiId, ageProblem, gpaProblem, parentNameProblem, studentPrefixProblem,
   zoneDecision, houseCutoffOf, PARENT_STATUS,
@@ -29,6 +30,12 @@ export async function POST(req: Request) {
   const gpa = Number(b.gpa);
   if (!(gpa >= 0 && gpa <= 4)) return bad("เกรดเฉลี่ยต้องอยู่ระหว่าง 0.00 – 4.00");
   if (program === "talent" && !TALENTS.includes(b.talent_type)) return bad("เลือกประเภทความสามารถพิเศษ");
+
+  // ── PDPA + ช่องทางติดต่อ ──
+  if (b.pdpa !== true) return bad("ต้องติ๊กยอมรับประกาศความเป็นส่วนตัว (PDPA) ก่อนส่งใบสมัคร");
+  const email = clip(b.contact_email, 120).toLowerCase(), lineId = clip(b.line_id, 60);
+  if (!email && !lineId) return bad("กรอกอีเมล หรือ LINE ID ของผู้ปกครองอย่างน้อย 1 อย่าง");
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return bad("รูปแบบอีเมลไม่ถูกต้อง");
 
   // ── รอบรับสมัครของ ระดับ+ห้อง นี้ ──
   const { data: round } = await db.from("admission_rounds").select("*")
@@ -97,12 +104,18 @@ export async function POST(req: Request) {
     prev_school: clip(b.prev_school), gpa,
     disability: clip(b.disability), congenital_disease: clip(b.congenital_disease), food_allergy: clip(b.food_allergy),
     father: { ...f, status: fs }, mother: { ...m, status: ms }, guardian: g, extra,
-  }).select("id,application_no,edit_token,zone").single();
+    contact_email: email || null, line_id: lineId || null, pdpa_accepted_at: new Date().toISOString(), pdpa_version: PDPA_VERSION,
+  }).select("id,application_no,edit_token,zone,prefix,first_name,last_name,level,program,contact_email").single();
 
   if (error) {
     if (error.code === "23505") return bad("เลขประจำตัวประชาชนนี้สมัครไว้แล้ว กรุณาตรวจสอบที่แท็บ “ตรวจสอบสถานะ”", 409);
     console.error("[apply]", error.message);
     return bad("บันทึกไม่สำเร็จ กรุณาลองใหม่", 500);
   }
-  return NextResponse.json({ ok: true, ...data });
+  // อีเมลยืนยันการรับใบสมัคร (ไม่ให้ความล้มเหลวของอีเมลทำให้การสมัครล้ม)
+  if (data.contact_email) {
+    const origin = (process.env.NEXT_PUBLIC_SITE_URL || "").trim().replace(/\/+$/, "") || new URL(req.url).origin;
+    await Promise.race([sendAdmissionEmail({ ...data, zone: data.zone }, "submitted", origin), new Promise((r) => setTimeout(r, 5000))]).catch(() => {});
+  }
+  return NextResponse.json({ ok: true, id: data.id, application_no: data.application_no, edit_token: data.edit_token, zone: data.zone });
 }

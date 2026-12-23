@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { LEVELS, PROGRAMS, LEVEL_PROGRAMS, ZONES, STATUS, RESULT, SUBJECTS, DOCS, docsFor, ctxOf, type Level, type Program } from "@/lib/admission-config";
 import { useAddresses } from "@/lib/thai-address";
+import { exportAdmissionExcel, type ExportMode } from "@/lib/admission-export";
 
 const sb = createClient();
 const box = "bg-white border border-slate-200 rounded-2xl";
@@ -19,7 +20,7 @@ const Badge = ({ cfg }: { cfg: { label: string; cls: string } }) =>
 export default function AdmissionAdmin() {
   const [year, setYear] = useState(new Date().getFullYear() + 544); // ปีการศึกษาถัดไป (พ.ศ.)
   const [level, setLevel] = useState<Level>("m1");
-  const [tab, setTab] = useState<"apps" | "scores" | "round" | "zone">("apps");
+  const [tab, setTab] = useState<"apps" | "scores" | "exam" | "round" | "zone">("apps");
   const [apps, setApps] = useState<any[]>([]);
   const [rounds, setRounds] = useState<any[]>([]);
   const [prog, setProg] = useState<Program>("regular");
@@ -31,6 +32,9 @@ export default function AdmissionAdmin() {
   const [note, setNote] = useState("");
   const [csv, setCsv] = useState("");
   const [reserve, setReserve] = useState("10");
+  const [seatsPerRoom, setSeatsPerRoom] = useState("30");
+  const [sepProg, setSepProg] = useState(true);
+  const [busyX, setBusyX] = useState(false);
 
   const load = useCallback(async () => {
     const [a, r] = await Promise.all([
@@ -97,16 +101,51 @@ export default function AdmissionAdmin() {
     if (status === "rejected") { fix = note.trim() || prompt("ระบุเหตุผลที่ไม่ผ่าน"); if (!fix) return; }
     if (status === "approved" && (missing(a).length || bad.length) && !confirm("ยังมีเอกสารบังคับขาด/ต้องแก้ไข ยืนยันให้ผ่านหรือไม่?")) return;
     await sb.from("admission_applications").update({ status, fix_note: fix }).eq("id", a.id);
+    if (["need_fix", "approved", "rejected"].includes(status)) await notify(a, status);
     load();
+  }
+
+  /** ส่งอีเมลแจ้งผู้ปกครอง (ผ่าน /api/admission/notify — เฉพาะเจ้าหน้าที่) */
+  async function notify(a: any, event: string) {
+    if (!a.contact_email) {
+      return alert(`บันทึกสถานะแล้ว — ผู้สมัครไม่ได้ระบุอีเมล${a.line_id ? `\nติดต่อทาง LINE ID: ${a.line_id}` : ""}\nโทรผู้ปกครอง: ${a.guardian?.phone ?? "-"}`);
+    }
+    const { data: { session } } = await sb.auth.getSession();
+    const r = await fetch("/api/admission/notify", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` }, body: JSON.stringify({ applicationId: a.id, event }) }).then((x) => x.json()).catch(() => ({ ok: false, error: "เชื่อมต่อไม่ได้" }));
+    alert(r.ok ? `ส่งอีเมลแจ้งผู้ปกครองแล้ว (${a.contact_email})` : `บันทึกสถานะแล้ว แต่ส่งอีเมลไม่สำเร็จ: ${r.error}${a.line_id ? `\nติดต่อทาง LINE ID: ${a.line_id}` : ""}`);
   }
 
   // ── เลขที่นั่งสอบ / คะแนน / ผล ──
   async function assignExamNo() {
     let i = apps.filter((a) => a.exam_no).length;
-    for (const a of apps.filter((x) => x.status === "approved" && !x.exam_no)) {
+    const order = (p: string) => LEVEL_PROGRAMS[level].indexOf(p as Program);
+    for (const a of apps.filter((x) => x.status === "approved" && !x.exam_no).sort((x, y) => order(x.program) - order(y.program) || x.application_no.localeCompare(y.application_no))) {
       i++; await sb.from("admission_applications").update({ exam_no: `${LEVELS[level].code}-${String(i).padStart(3, "0")}` }).eq("id", a.id);
     }
     load();
+  }
+  async function assignRooms() {
+    const cap = Math.max(1, Number(seatsPerRoom) || 30);
+    const num = (a: any) => Number(String(a.exam_no).split("-")[1]) || 0;
+    const list = apps.filter((a) => a.exam_no).sort((a, b) => num(a) - num(b));
+    if (!list.length) return alert("ยังไม่มีเลขที่นั่งสอบ — ไปแท็บ “คะแนนสอบ/ผล” กด “ออกเลขที่นั่งสอบ” ก่อน");
+    if (apps.some((a) => a.exam_room) && !confirm("มีการจัดห้องสอบไว้แล้ว ต้องการจัดใหม่ทั้งหมดหรือไม่?")) return;
+    const groups: any[][] = sepProg ? LEVEL_PROGRAMS[level].map((p) => list.filter((a) => a.program === p)).filter((g) => g.length) : [list];
+    let room = 0; const jobs: any[] = [];
+    for (const g of groups) for (let i = 0; i < g.length; i += cap) {
+      room++;
+      g.slice(i, i + cap).forEach((a, k) => jobs.push(sb.from("admission_applications").update({ exam_room: room, exam_seat: k + 1 }).eq("id", a.id)));
+    }
+    await Promise.all(jobs); load();
+    alert(`จัดห้องสอบแล้ว ${room} ห้อง (ห้องละไม่เกิน ${cap} คน${sepProg ? " · แยกตามห้อง/แผนที่สมัคร" : ""})`);
+  }
+  async function doExport(mode: ExportMode) {
+    setBusyX(true);
+    try {
+      const n = await exportAdmissionExcel(apps, level, year, mode);
+      if (!n) alert(mode === "rooms" ? "ยังไม่ได้จัดห้องสอบ" : "ไม่มีข้อมูลให้ส่งออก");
+    } catch (e: any) { alert("ส่งออกไม่สำเร็จ: " + e.message); }
+    setBusyX(false);
   }
   async function importScores() {
     const subj = SUBJECTS[level]; let n = 0;
@@ -180,7 +219,7 @@ export default function AdmissionAdmin() {
         </div>
 
         <div className="flex gap-1 bg-slate-100 p-1.5 rounded-2xl border border-slate-200">
-          {([["apps", "📋 ใบสมัคร/ตรวจเอกสาร"], ["scores", "📊 คะแนนสอบ/ผล"], ["round", "⚙️ ตั้งค่ารอบ/เกณฑ์/กำหนดการ"], ["zone", "🗺️ เขตพื้นที่บริการ"]] as const).map(([k, l]) => (
+          {([["apps", "📋 ใบสมัคร/ตรวจเอกสาร"], ["scores", "📊 คะแนนสอบ/ผล"], ["exam", "🖨️ ห้องสอบ/ส่งออก/ป้าย"], ["round", "⚙️ ตั้งค่ารอบ/เกณฑ์/กำหนดการ"], ["zone", "🗺️ เขตพื้นที่บริการ"]] as const).map(([k, l]) => (
             <button key={k} onClick={() => setTab(k)} className={`flex-1 py-2.5 rounded-xl text-sm font-black ${tab === k ? "bg-white shadow border border-slate-200 text-slate-800" : "text-slate-500"}`}>{l}</button>
           ))}
         </div>
@@ -251,6 +290,34 @@ export default function AdmissionAdmin() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          </div>
+        )}
+
+        {tab === "exam" && (
+          <div className="space-y-4">
+            <div className={`${box} p-5 space-y-3`}>
+              <p className="font-black text-slate-700">1) จัดห้องสอบ {LEVELS[level].label} <span className="text-xs font-bold text-slate-400">(ผู้มีเลขที่นั่งสอบ {apps.filter((a) => a.exam_no).length} คน · จัดห้องแล้ว {apps.filter((a) => a.exam_room).length} คน)</span></p>
+              <div className="flex gap-3 flex-wrap items-end">
+                <label className="text-xs font-bold text-slate-500">จำนวนที่นั่งต่อห้องสอบ<input type="number" min={1} value={seatsPerRoom} onChange={(e) => setSeatsPerRoom(e.target.value)} className="block w-28 mt-1 border-2 border-slate-200 rounded-xl px-3 py-2 text-sm" /></label>
+                <label className="text-sm font-bold text-slate-600 flex items-center gap-1.5 pb-2"><input type="checkbox" checked={sepProg} onChange={(e) => setSepProg(e.target.checked)} /> แยกห้องสอบตามห้อง/แผนที่สมัคร (ไม่ปนกัน)</label>
+                <button onClick={assignRooms} className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-black">จัดห้องสอบ</button>
+              </div>
+            </div>
+            <div className={`${box} p-5 space-y-3`}>
+              <p className="font-black text-slate-700">2) ส่งออก Excel — {LEVELS[level].label} ปีการศึกษา {year} ({apps.length} คน)</p>
+              <div className="grid sm:grid-cols-3 gap-3">
+                <button disabled={busyX} onClick={() => doExport("rooms")} className="p-4 rounded-xl border-2 border-indigo-200 bg-indigo-50 text-left disabled:opacity-50"><b className="text-indigo-700 text-sm">📋 รายชื่อห้องสอบ</b><span className="block text-xs text-slate-500 mt-1">ชีตละห้องสอบ มีที่นั่ง เลขที่นั่งสอบ ชื่อ ช่องลงลายมือชื่อ — ติดหน้าห้องสอบ (ไม่มีเลขบัตร)</span></button>
+                <button disabled={busyX} onClick={() => doExport("programs")} className="p-4 rounded-xl border-2 border-emerald-200 bg-emerald-50 text-left disabled:opacity-50"><b className="text-emerald-700 text-sm">🏫 แยกตามห้อง/แผนที่สมัคร</b><span className="block text-xs text-slate-500 mt-1">ชีตละห้อง/แผน เรียงในเขตก่อนนอกเขต พร้อมเบอร์โทรและสถานะเอกสาร</span></button>
+                <button disabled={busyX} onClick={() => doExport("all")} className="p-4 rounded-xl border-2 border-slate-200 bg-slate-50 text-left disabled:opacity-50"><b className="text-slate-700 text-sm">🗂️ ข้อมูลทั้งหมด (เจ้าหน้าที่)</b><span className="block text-xs text-slate-500 mt-1">ทุกคอลัมน์ รวมเลขบัตร อีเมล LINE ID คะแนน ผล — ห้ามเผยแพร่</span></button>
+              </div>
+            </div>
+            <div className={`${box} p-5 space-y-3`}>
+              <p className="font-black text-slate-700">3) ป้ายติดโต๊ะ / ป้ายประชาสัมพันธ์</p>
+              <div className="flex gap-2 flex-wrap">
+                <a href={`/admission/admin/labels?year=${year}&level=${level}`} target="_blank" className="px-4 py-2.5 rounded-xl border-2 border-indigo-200 bg-white text-indigo-700 text-sm font-black">🏷️ พิมพ์ป้ายเลขที่นั่งสอบ</a>
+                <a href="/admission/admin/qr" target="_blank" className="px-4 py-2.5 rounded-xl border-2 border-blue-200 bg-white text-blue-700 text-sm font-black">🔲 ป้าย QR สมัครเรียน (ติดหน้าโรงเรียน)</a>
+              </div>
             </div>
           </div>
         )}
@@ -349,6 +416,10 @@ export default function AdmissionAdmin() {
                   ["ผู้ปกครอง", `${sel_.guardian?.name ?? "-"} (${sel_.guardian?.relationship ?? "-"}) ${sel_.guardian?.phone ?? ""}`],
                   ["ที่อยู่", `${sel_.address?.house_no ?? ""} ม.${sel_.address?.village_no ?? "-"} ต.${sel_.address?.district ?? ""} อ.${sel_.address?.amphoe ?? ""} จ.${sel_.address?.province ?? ""} ${sel_.address?.zipcode ?? ""}`],
                   ["โรคประจำตัว/แพ้อาหาร", `${sel_.congenital_disease || "-"} / ${sel_.food_allergy || "-"}`],
+                  ["อีเมลผู้ปกครอง", sel_.contact_email || "-"],
+                  ["LINE ID ผู้ปกครอง", sel_.line_id || "-"],
+                  ["ยอมรับ PDPA", sel_.pdpa_accepted_at ? `${new Date(sel_.pdpa_accepted_at).toLocaleString("th-TH")} (v${sel_.pdpa_version ?? "-"})` : "ไม่มีบันทึก"],
+                  ["แจ้งเตือนอีเมลล่าสุด", sel_.last_notified_at ? `${sel_.last_notified_status} · ${new Date(sel_.last_notified_at).toLocaleString("th-TH")}` : "-"],
                   ["สิทธิ์ที่ระบบตัดสิน", `${sel_.zone === "in" ? "ในเขต" : "นอกเขต"}${sel_.from_our_school ? " (กำลังเรียน/จบชั้นก่อนหน้าที่ รร.นี้)" : ""}`],
                   ["ย้ายเข้าทะเบียนบ้านเมื่อ", sel_.house_since ? `${sel_.house_since}${sel_.extra?.house_since_birth === "1" ? " (อยู่ตั้งแต่เกิด)" : ""}` : "-"],
                   ["รร.เดิม ตำบล/อำเภอ/จังหวัด", [sel_.extra?.prev_school_district, sel_.extra?.prev_school_amphoe, sel_.extra?.prev_school_province].filter(Boolean).join(" / ") || "-"],
@@ -394,6 +465,7 @@ export default function AdmissionAdmin() {
             </div>
             <div className="px-5 py-4 border-t flex gap-2 flex-wrap">
               <button onClick={() => setStatus("reviewing")} className="px-3 py-2.5 rounded-xl border-2 border-blue-200 text-blue-700 font-black text-xs">กำลังตรวจ</button>
+              {["need_fix", "approved", "rejected"].includes(sel_.status) && <button onClick={() => notify(sel_, sel_.status)} className="px-3 py-2.5 rounded-xl border-2 border-slate-200 text-slate-600 font-black text-xs">📧 ส่งอีเมลแจ้งอีกครั้ง</button>}
               <button onClick={() => setStatus("need_fix")} className="flex-1 py-2.5 rounded-xl bg-orange-500 text-white font-black text-sm">⚠️ ต้องแก้ไข</button>
               <button onClick={() => setStatus("rejected")} className="flex-1 py-2.5 rounded-xl bg-red-500 text-white font-black text-sm">❌ ไม่ผ่าน</button>
               <button onClick={() => setStatus("approved")} className="flex-1 py-2.5 rounded-xl bg-green-500 text-white font-black text-sm">✅ เอกสารผ่าน</button>
