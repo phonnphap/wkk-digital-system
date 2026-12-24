@@ -1032,16 +1032,18 @@ async function reviewRequest(id: string, status: "approved" | "rejected", reason
       return;
     }
 
-    const { data: me } = await supabase
+    const { data: me, error: meError } = await supabase
       .from("users")
       .select(`
         id, title, first_name, last_name, role, phone, line_id, avatar_url, signature_url,
         education_level, education_major, education_school, subject_group, position, department_id,
-        department:departments(name),
+        department:departments!users_department_id_fkey(name),
         homeroom:classrooms!classrooms_homeroom_teacher_id_fkey(room_name), homeroom_teacher_2:classrooms!classrooms_homeroom_teacher_2_id_fkey(room_name)
       `)
       .eq("auth_id", user.id)
       .maybeSingle();
+
+    if (meError) console.error("load profile:", meError);
 
     if (me) {
       setProfile(me as unknown as Profile);
@@ -1209,7 +1211,13 @@ supabase
       </div>
     );
   }
-  if (!profile) return null;
+    if (!profile) {
+    return (
+      <div className="p-8 text-center text-sm font-bold text-rose-600">
+        โหลดข้อมูลผู้ใช้ไม่สำเร็จ กรุณารีเฟรชหรือแจ้งแอดมิน
+      </div>
+    );
+  }
 
 if (isAdmin) {
   return (
