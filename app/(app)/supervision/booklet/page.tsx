@@ -31,6 +31,10 @@ async function build(id: string) {
   const [s, scores, links, sat, users, deps] = res.map(r => r.data);
   const user = (uid: string) => users.find((u: any) => u.id === uid);
   const dep = deps.find((d: any) => d.id === s.department_id);
+  const { data: evs } = await supabase.from("sv_evaluators").select("user_id,kind").eq("department_id", s.department_id);
+  const rank = (uid: string) => { const k = evs?.find((v: any) => v.user_id === uid)?.kind; return k === "deputy" ? 0 : k === "head" ? 1 : 2; };
+  links.sort((a: any, b: any) => rank(a.user_id) - rank(b.user_id));
+  scores.sort((a: any, b: any) => rank(a.evaluator_id) - rank(b.evaluator_id));
   const levels: number[] = [];
   const sign = (u: any, ok: boolean, role: string) => '<div class="sign">ลงชื่อ '
     + (ok && u?.signature_url ? '<img class="sig" height="44" src="' + esc(u.signature_url) + '">' : "........................")

@@ -47,6 +47,12 @@ export default function SupervisionPage() {
     const bad = res.findIndex(r => r.error);
     if (bad >= 0) return setLoadError(`ตาราง ${names[bad]}: ${res[bad].error.message}`);
     const [users, deps, slots, evs, sessions, links, years, settings, comments] = res.map(r => r.data);
+    const rank = (l: any) => {
+      const dep = sessions.find((s: any) => s.id === l.session_id)?.department_id;
+      const kind = evs.find((v: any) => v.user_id === l.user_id && v.department_id === dep)?.kind;
+      return kind === "deputy" ? 0 : kind === "head" ? 1 : 2;
+    };
+    links.sort((a: any, b: any) => rank(a) - rank(b));
     setD({ users, deps, slots, evs, sessions, links, year: years[0], comments, max: settings[0]?.max_per_day ?? 3, me: users.find((u: any) => u.auth_id === auth.user?.id)
       ?? users.find((u: any) => u.email?.toLowerCase() === auth.user?.email?.toLowerCase()) });
   }, []);
