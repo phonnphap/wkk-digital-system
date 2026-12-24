@@ -23,7 +23,7 @@ async function build(id: string) {
     supabase.from("sv_scores").select("*").eq("session_id", id),
     supabase.from("sv_session_evaluators").select("*").eq("session_id", id),
     supabase.from("sv_satisfaction").select("*").eq("session_id", id).maybeSingle(),
-    supabase.from("users").select("id,title,first_name,last_name"),
+    supabase.from("users").select("id,title,first_name,last_name,role,signature_url"),
     supabase.from("departments").select("*"),
   ]);
   const bad = res.find(r => r.error);
@@ -32,18 +32,21 @@ async function build(id: string) {
   const user = (uid: string) => users.find((u: any) => u.id === uid);
   const dep = deps.find((d: any) => d.id === s.department_id);
   const levels: number[] = [];
+  const sign = (u: any, ok: boolean, role: string) => '<div class="sign">ลงชื่อ '
+    + (ok && u?.signature_url ? '<img class="sig" height="44" src="' + esc(u.signature_url) + '">' : "........................")
+    + " " + role + "<br>(" + (u ? esc(name(u)) : "........................") + ")</div>";
   const forms = FORMS.map(f => {
     const list = scores.filter((c: any) => c.form_no === f.no);
     if (list.length) levels.push(Math.floor(list.reduce((n: number, c: any) => n + formLevel(f.no, Object.values(c.items) as number[]), 0) / list.length));
     const tables = list.map((c: any) => `<p>ผู้นิเทศ: ${esc(name(user(c.evaluator_id)))}</p><table><tr><th>รายการ</th>${SCORES.map(x => `<th>${x[1]}</th>`).join("")}</tr>${f.items.map((t, i) =>
       `<tr><td>${i + 1}. ${esc(t)}</td>${SCORES.map(x => `<td class="c">${c.items[i + 1] === x[0] ? "✓" : ""}</td>`).join("")}</tr>`).join("")}</table>
-      <p>ข้อเสนอแนะ: ${esc(c.comment) || "-"}</p><p class="sign">ลงชื่อ ........................ ผู้นิเทศ</p>`).join("");
+      <p>ข้อเสนอแนะ: ${esc(c.comment) || "-"}</p>${sign(user(c.evaluator_id), true, "ผู้นิเทศ")}`).join("");
     return `<h2>${f.title}</h2>${tables || "<p>ยังไม่มีผลประเมิน</p>"}`;
   }).join("");
   const photos = (await Promise.all(s.photos.map(dataUri))).filter(Boolean);
   return `<!doctype html><html><head><meta charset="utf-8"><title>สมุดบันทึกการนิเทศ</title><style>
 body{font-family:'TH Sarabun New','Sarabun',sans-serif;font-size:14pt}h1,.mid{text-align:center}h2{font-size:16pt}
-table{width:100%;border-collapse:collapse}th,td{border:1px solid #000;padding:3px 6px}.c{text-align:center}.sign{text-align:right;margin-top:24px}</style></head><body>
+table{width:100%;border-collapse:collapse}th,td{border:1px solid #000;padding:3px 6px}.c{text-align:center}.sign{text-align:right;margin-top:24px}.sig{height:44px;max-width:160px;object-fit:contain;vertical-align:bottom}</style></head><body>
 <h1>สมุดบันทึกการนิเทศครูผู้สอนรายบุคคล</h1>
 <p class="mid">${esc(name(user(s.teacher_id)))}<br>กลุ่มสาระการเรียนรู้ ${esc(dep?.name ?? dep?.name_th)}<br>โรงเรียนวัดเขียนเขต</p>
 <p class="mid">วันที่นิเทศ ${new Date(s.supervise_date).toLocaleDateString("th-TH", { dateStyle: "long" })} ห้อง ${esc(s.room)} รูปแบบ ${esc(s.method)}<br>ผู้นิเทศ: ${links.map((l: any) => esc(name(user(l.user_id)))).join(", ")}</p>
@@ -52,7 +55,7 @@ ${forms}
 <h2>ความพึงพอใจต่อการนิเทศ</h2><table><tr><th>รายการ</th><th>คะแนน (5)</th></tr>${SATISFACTION.map((t, i) => `<tr><td>${i + 1}. ${t}</td><td class="c">${sat?.items[i + 1] ?? ""}</td></tr>`).join("")}</table>
 <p>ข้อเสนอแนะ: ${esc(sat?.comment) || "-"}</p>
 <h2>ภาพการนิเทศ</h2>${photos.map(p => `<p class="mid"><img src="${p}" width="450"></p>`).join("")}
-<p class="sign">ลงชื่อ ........................ ผู้รับการนิเทศ</p><p class="sign">ลงชื่อ ........................ ผู้อำนวยการโรงเรียน</p></body></html>`;
+${sign(user(s.teacher_id), !!sat, "ผู้รับการนิเทศ")}${sign(users.find((u: any) => u.role === "director"), false, "ผู้อำนวยการโรงเรียน")}</body></html>`;
 }
 
 export default function BookletPage() {
