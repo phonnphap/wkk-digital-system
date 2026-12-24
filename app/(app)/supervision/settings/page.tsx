@@ -103,7 +103,7 @@ export default function SettingsPage() {
           </section>
         ))}
       </div>
-      <section className="rounded-2xl border bg-white p-4">
+      {sc.isAdmin && (<section className="rounded-2xl border bg-white p-4">
         <h2 className="mb-1 font-black">กลุ่มพิเศษ (ล็อกผู้นิเทศเฉพาะกลุ่ม)</h2>
         <p className="mb-2 text-slate-500">ครูที่มีป้ายกลุ่ม เช่น คอมพิวเตอร์ นาฏศิลป์ ดนตรี จะถูกจัดให้ผู้นิเทศที่มีป้ายเดียวกันเท่านั้น (ติดป้ายให้ผู้นิเทศด้วย)</p>
         <div className="grid gap-2 sm:grid-cols-3">
@@ -118,7 +118,7 @@ export default function SettingsPage() {
             <button onClick={() => delTag(t.user_id)} className="text-red-600">ลบ</button>
           </p>
         ))}
-      </section>
+      </section>)}
     </main>
   );
 }

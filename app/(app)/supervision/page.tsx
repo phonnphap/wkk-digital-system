@@ -301,14 +301,14 @@ export default function SupervisionPage() {
           </select>
           <input className={box} placeholder="ห้อง" value={room} onChange={e => setRoom(e.target.value)} />
           <details className="rounded-xl border border-slate-200 p-3 sm:col-span-2">
-            <summary className="cursor-pointer font-bold">รูปแบบการจัดการเรียนรู้ (เลือกแล้ว {methods.length + (methodOther.trim() ? 1 : 0)})</summary>
+            <summary className="cursor-pointer font-bold">รูปแบบการจัดการเรียนรู้ * ต้องเลือกหรือพิมพ์อย่างน้อย 1 (เลือกแล้ว {methods.length + (methodOther.trim() ? 1 : 0)})</summary>
             <div className="mt-2 grid gap-1 sm:grid-cols-2">
               {METHODS.map(m => <label key={m} className="text-xs"><input type="checkbox" checked={methods.includes(m)} onChange={e => setMethods(e.target.checked ? [...methods, m] : methods.filter(x => x !== m))} /> {m}</label>)}
             </div>
             <input className={box + " mt-2"} placeholder="อื่นๆ (โปรดระบุ) พิมพ์เพิ่มเติมได้" value={methodOther} onChange={e => setMethodOther(e.target.value)} />
           </details>
           <p className="text-xs text-slate-500 sm:col-span-2">ผู้นิเทศหัวหน้าหมวดเป็นผู้จัดให้ภายหลัง · หากหมวดเต็มวันนั้น ผู้ที่ลงทีหลังต้องเลื่อนวัน</p>
-          <button disabled={busy || !date || (isAdmin && !teacher)} onClick={book}
+          <button disabled={busy || !date || (isAdmin && !teacher) || (!methods.length && !methodOther.trim())} onClick={book}
             className="rounded-xl bg-blue-600 py-2.5 font-bold text-white hover:bg-blue-700 disabled:opacity-40 sm:col-span-2">{editId ? "บันทึกการแก้ไข" : "บันทึก"}</button>
           {editId && <button onClick={reset} className="text-slate-500 sm:col-span-2">เลิกแก้ไข</button>}
         </section>

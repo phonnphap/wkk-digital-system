@@ -63,7 +63,7 @@ export default function AssignPage() {
           <option value="">เลือกกลุ่มสาระ</option>
           {d.deps.filter((x: any) => sc.can(x.id)).map((x: any) => <option key={x.id} value={x.id}>{x.name ?? x.name_th}</option>)}
         </select>
-        <label>ผู้นิเทศต่อครู 1 คน <input type="number" min={1} max={3} value={n} onChange={e => setN(Number(e.target.value))} className={box + " w-20"} /></label>
+        <label>ผู้นิเทศต่อครู 1 คน (ไม่รวมรอง) <input type="number" min={1} max={3} value={n} onChange={e => setN(Number(e.target.value))} className={box + " w-20"} /></label>
         <button disabled={!dep} onClick={auto} className="rounded-xl bg-blue-600 px-4 py-2 font-bold text-white disabled:opacity-40">จัดอัตโนมัติ</button>
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
